@@ -54,7 +54,32 @@ export class EmDashClient {
 		return h;
 	}
 
-	async request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+	/**
+	 * Retries on 429, 502, 503, 504 and network failures with exponential
+	 * backoff. Cloudflare's free Workers plan answers 503 (error 1102) when a
+	 * request runs past its CPU budget; a retry often lands under it.
+	 */
+	async request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, attempts = 5): Promise<T> {
+		let lastError: Error | undefined;
+		for (let attempt = 1; attempt <= attempts; attempt += 1) {
+			try {
+				return await this.requestOnce<T>(method, path, body);
+			} catch (e) {
+				const err = e instanceof Error ? e : new Error(String(e));
+				const retryable = /^EmDash (429|502|503|504) /.test(err.message) || /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i.test(err.message);
+				if (!retryable || attempt === attempts) throw err;
+				lastError = err;
+				this.retries += 1;
+				await new Promise((r) => setTimeout(r, Math.min(8000, 500 * 2 ** (attempt - 1)) + Math.random() * 250));
+			}
+		}
+		throw lastError ?? new Error("request failed");
+	}
+
+	/** Number of retried requests in this process, for the run summary. */
+	retries = 0;
+
+	private async requestOnce<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
 		const h = await this.headers(method);
 		let payload: BodyInit | null = null;
 		if (body instanceof FormData) {

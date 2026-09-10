@@ -205,6 +205,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
 	);
 	if (!cli.flags.skipMedia && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.`);
+	if (emdash.retries > 0) log.warn(`${emdash.retries} requests had to be retried (EmDash answered 429/5xx). On Cloudflare's free Workers plan that is the 10 ms CPU limit; the paid plan allows 30 s.`);
 	if (errors.length > 0) {
 		log.error(`${errors.length} errors:`);
 		for (const e of errors) log.error(`  ${e}`);
