@@ -44,8 +44,7 @@
   "homepage": "https://prowoos.com",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ProWoos-Devs/woo2emdash.git",
-    "directory": "woo2emdash"
+    "url": "git+https://github.com/ProWoos-Devs/woo2emdash.git"
   },
   "bugs": {
     "url": "https://github.com/ProWoos-Devs/woo2emdash/issues"
