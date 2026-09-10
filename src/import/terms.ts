@@ -34,6 +34,8 @@ export class TermSync {
 	private readonly resolved = new Map<string, Map<number, TermRef>>();
 	/** taxonomy -> slug -> woo term id that claimed it in this run */
 	private readonly slugOwner = new Map<string, Map<string, number>>();
+	/** taxonomy -> woo term id -> in-flight resolution, so concurrent callers share one create */
+	private readonly inflight = new Map<string, Map<number, Promise<TermRef | undefined>>>();
 	/** woo attribute taxonomy slug (pa_color) -> EmDash taxonomy name (pa_color) */
 	readonly attributeTaxonomies = new Map<string, string>();
 	created = 0;
@@ -89,12 +91,28 @@ export class TermSync {
 		this.emdashTerms.set(taxonomy, existing);
 		this.resolved.set(taxonomy, new Map());
 		this.slugOwner.set(taxonomy, new Map());
+		this.inflight.set(taxonomy, new Map());
 		log.info(`${taxonomy}: ${byId.size} terms in WooCommerce, ${existing.size} already in EmDash`);
 	}
 
-	private async ensure(taxonomy: string, term: WooTerm): Promise<TermRef | undefined> {
+	/**
+	 * Callers run concurrently (a product's categories are resolved with
+	 * Promise.all), so one term must never be created twice: the first call
+	 * for a term id does the work and later ones await the same promise.
+	 */
+	private ensure(taxonomy: string, term: WooTerm): Promise<TermRef | undefined> {
 		const done = this.resolved.get(taxonomy)?.get(term.id);
-		if (done) return done;
+		if (done) return Promise.resolve(done);
+		const flights = this.inflight.get(taxonomy)!;
+		let p = flights.get(term.id);
+		if (!p) {
+			p = this.ensureNow(taxonomy, term).finally(() => flights.delete(term.id));
+			flights.set(term.id, p);
+		}
+		return p;
+	}
+
+	private async ensureNow(taxonomy: string, term: WooTerm): Promise<TermRef | undefined> {
 
 		let parent: TermRef | undefined;
 		if (term.parent) {
@@ -113,8 +131,18 @@ export class TermSync {
 		if (!ref) {
 			ref = await this.create(taxonomy, slug, term, parent);
 			if (!ref) {
+				// Conflict: someone else holds that slug in EmDash. Re-read the list
+				// (another process may have created it) before falling back to a suffix.
+				await this.reload(taxonomy);
+				ref = existing.get(slug);
+			}
+			if (!ref) {
 				slug = `${termSlug(term)}-${term.id}`;
 				ref = existing.get(slug) ?? (await this.create(taxonomy, slug, term, parent));
+				if (!ref) {
+					await this.reload(taxonomy);
+					ref = existing.get(slug);
+				}
 			}
 			if (!ref) throw new Error(`${taxonomy}: could not create term ${term.slug} (${term.id})`);
 			existing.set(slug, ref);
@@ -123,6 +151,13 @@ export class TermSync {
 		owners.set(slug, term.id);
 		this.resolved.get(taxonomy)!.set(term.id, ref);
 		return ref;
+	}
+
+	private async reload(taxonomy: string): Promise<void> {
+		const existing = this.emdashTerms.get(taxonomy)!;
+		for (const t of await this.emdash.terms(taxonomy, this.locale)) {
+			if (!existing.has(t.slug)) existing.set(t.slug, { slug: t.slug, id: t.id });
+		}
 	}
 
 	/** Returns undefined when EmDash reports the slug as already taken (409). */

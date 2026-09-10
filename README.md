@@ -39,7 +39,7 @@ After the import, `redirects` writes a 301 map from every published product's ol
 npx woo2emdash redirects --out redirects.json
 ```
 
-Multilingual stores (WPML, Polylang, WC Multilang) hold one product per language. Import one language per run with `--lang`, which matches the language prefix in the product's permalink. Terms are created only for the products actually imported, so the other languages' categories and tags stay out. If the EmDash site has locales configured, add `--locale fr` to store that run's entries and terms under the matching locale; linking the language copies together as translations is not done yet.
+Multilingual stores (WPML, Polylang, WC Multilang) hold one product per language. Import one language per run with `--lang`, which matches the language prefix in the product's permalink. Terms are created only for the products actually imported, so the other languages' categories and tags stay out. If the EmDash site has locales configured, add `--locale fr` to store that run's entries and terms under the matching locale. With [WC Multilang](https://github.com/ProWoos-Devs/wc-multilang) 1.3.0 or later on the store, the language is read from the product itself, filtering happens server-side, and each language copy is linked to the already imported ones as an EmDash translation. Import the default language first, then the others.
 
 Run `woo2emdash --help` for every flag.
 
