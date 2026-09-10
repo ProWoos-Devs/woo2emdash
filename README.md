@@ -43,6 +43,12 @@ Multilingual stores (WPML, Polylang, WC Multilang) hold one product per language
 
 Run `woo2emdash --help` for every flag.
 
+## EmDash on Cloudflare Workers
+
+Tested on 2026-09-10 against an EmDash 0.37 site on Cloudflare Workers with D1 and R2. On the **free Workers plan** the import does not go through. Cloudflare allows 10 ms of CPU per request on that plan (30 s on the paid plan, see [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)), and EmDash's media upload and even plain content writes run past it, returning Cloudflare error 1102 as HTTP 503. Of a 30-product catalog, 4 products landed on the first run and 23 with the client's retries, with most images and every variation lost. Listing more than about 20 products through the API hits the same limit.
+
+The importer retries 429 and 5xx responses with backoff and reports how many retries a run needed, but retries cannot fix a per-request CPU budget. Use the paid Workers plan for a site that holds a catalog, or import into a Node deployment. The paid-plan run has not been done yet.
+
 ## Development
 
 ```sh

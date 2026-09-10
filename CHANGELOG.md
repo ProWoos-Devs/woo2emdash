@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Retry 429 and 5xx responses from EmDash with backoff; the summary reports the retry count.
+- Serialize term creation per term and reload on slug conflicts (categories sharing a slug across languages).
+- README: findings from the Cloudflare Workers free-plan test.
+
 ## 0.1.0 (2026-09-10)
 
 First working version.
