@@ -1,6 +1,6 @@
 import type { Cli } from "../config.ts";
 import { EmDashClient } from "../emdash/client.ts";
-import { entrySlug, gmtDate, languagePrefix, productData, variationData, type StoreUnits } from "../import/convert.ts";
+import { entrySlug, gmtDate, productData, productLanguage, variationData, type StoreUnits } from "../import/convert.ts";
 import { EntryWriter } from "../import/entries.ts";
 import { relinkImages } from "../import/images.ts";
 import { MediaImporter, type MediaValue } from "../import/media.ts";
@@ -72,6 +72,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const writer = new EntryWriter(emdash, dryRun, locale);
 	const terms = new TermSync(woo, emdash, dryRun, locale);
 	let relinkedImages = 0;
+	let linkedTranslations = 0;
 	const errors: string[] = [];
 
 	log.step(`${dryRun ? "Dry run: " : ""}importing ${wooCfg.url} into ${emdashCfg.url}${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
@@ -92,12 +93,13 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const pending: Pending[] = [];
 	let seen = 0;
 	const productParams: Record<string, string> = { status: "any" };
+	if (cli.flags.lang) productParams.lang = cli.flags.lang; // server-side filter with WC Multilang 1.3.0+, ignored elsewhere
 	if (cli.flags.since) {
 		productParams.modified_after = new Date(cli.flags.since).toISOString();
 		log.info(`only products modified after ${productParams.modified_after}`);
 	}
 	for await (const p of woo.all<WooProduct>("products", productParams, undefined)) {
-		if (cli.flags.lang && languagePrefix(p.permalink) !== cli.flags.lang.toLowerCase()) continue;
+		if (cli.flags.lang && productLanguage(p) !== cli.flags.lang.toLowerCase()) continue;
 		if (cli.flags.limit !== undefined && seen >= cli.flags.limit) break;
 		seen += 1;
 		try {
@@ -111,6 +113,18 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				data.content = r.blocks;
 				relinkedImages += r.relinked;
 			}
+			let translationOf: string | undefined;
+			if (locale && p.wcml_translations) {
+				for (const [lang, wooId] of Object.entries(p.wcml_translations)) {
+					if (wooId === p.id || lang.toLowerCase() === locale.toLowerCase()) continue;
+					const sibling = await writer.findAnyLocale(PRODUCTS, wooId);
+					if (sibling) {
+						translationOf = sibling.id;
+						linkedTranslations += 1;
+						break;
+					}
+				}
+			}
 			const entry = await writer.upsert({
 				collection: PRODUCTS,
 				wooId: p.id,
@@ -119,6 +133,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				publish,
 				createdAt: gmtDate(p.date_created_gmt),
 				taxonomies: await termAssignments(p, terms),
+				translationOf,
 			});
 			pending.push({ product: p, entryId: entry.id, publish });
 			log.info(`${p.type.padEnd(8)} ${p.id} ${p.name}${cli.flags.skipMedia ? "" : ` (${p.images.length} images)`}`);
@@ -187,7 +202,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 
 	log.step("Summary");
 	log.ok(
-		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references.`,
+		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
 	);
 	if (!cli.flags.skipMedia && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.`);
 	if (errors.length > 0) {

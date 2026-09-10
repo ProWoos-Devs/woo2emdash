@@ -2,6 +2,7 @@ import type { Cli } from "../config.ts";
 import { log } from "../log.ts";
 import { WooClient } from "../woo/client.ts";
 import type { WooCategory, WooGlobalAttribute, WooProduct, WooSetting } from "../woo/types.ts";
+import { productLanguage } from "../import/convert.ts";
 
 interface Report {
 	store: { url: string; currency: string | null; weightUnit: string | null; dimensionUnit: string | null };
@@ -23,14 +24,6 @@ interface Report {
 	warnings: string[];
 }
 
-function languagePrefix(permalink: string): string {
-	try {
-		const first = new URL(permalink).pathname.split("/").filter(Boolean)[0] ?? "";
-		return /^[a-z]{2}(-[a-z]{2})?$/i.test(first) ? first.toLowerCase() : "(none)";
-	} catch {
-		return "(none)";
-	}
-}
 
 const bump = (rec: Record<string, number>, key: string) => {
 	rec[key] = (rec[key] ?? 0) + 1;
@@ -74,9 +67,12 @@ export async function analyze(cli: Cli): Promise<void> {
 	};
 	products.total = (await woo.get<unknown[]>("products", { per_page: 1, status: "any" })).total;
 
-	const params: Record<string, string> = { status: "any", _fields: "id,type,status,permalink,variations,attributes,images,sale_price,sku" };
+	const params: Record<string, string> = { status: "any", _fields: "id,type,status,permalink,variations,attributes,images,sale_price,sku,wcml_language" };
+	if (cli.flags.lang) params.lang = cli.flags.lang; // honored by WC Multilang 1.3.0+, ignored elsewhere
+	let languageField = 0;
 	for await (const p of woo.all<WooProduct>("products", params, cli.flags.limit)) {
-		const prefix = languagePrefix(p.permalink);
+		if (typeof p.wcml_language === "string") languageField += 1;
+		const prefix = productLanguage(p);
 		if (cli.flags.lang && prefix !== cli.flags.lang.toLowerCase()) continue;
 		products.counted += 1;
 		bump(products.byType, p.type);
@@ -101,6 +97,9 @@ export async function analyze(cli: Cli): Promise<void> {
 	const globalAttributes: Array<{ slug: string; name: string }> = [];
 	for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) globalAttributes.push({ slug: a.slug, name: a.name });
 
+	if (languageField === 0 && Object.keys(products.byLanguagePrefix).some((k) => k !== "(none)")) {
+		warnings.push("Language is inferred from permalink prefixes. Stores running WC Multilang 1.3.0+ report it directly (wcml_language).");
+	}
 	const languages = Object.keys(products.byLanguagePrefix).filter((k) => k !== "(none)");
 	if (languages.length > 1 && !cli.flags.lang) {
 		warnings.push(

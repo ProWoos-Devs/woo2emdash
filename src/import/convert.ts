@@ -47,6 +47,15 @@ export function str(v: string | null | undefined): string | undefined {
 	return v === null || v === undefined || v === "" ? undefined : v;
 }
 
+/**
+ * Language of a product. WC Multilang 1.3.0+ reports it in `wcml_language`;
+ * older stores and other plugins fall back to the permalink's first path segment.
+ */
+export function productLanguage(p: { permalink: string; wcml_language?: string | undefined }): string {
+	if (typeof p.wcml_language === "string" && p.wcml_language !== "") return p.wcml_language.toLowerCase();
+	return languagePrefix(p.permalink);
+}
+
 export function languagePrefix(permalink: string): string {
 	try {
 		const first = new URL(permalink).pathname.split("/").filter(Boolean)[0] ?? "";

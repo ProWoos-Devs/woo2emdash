@@ -32,6 +32,11 @@ export class EntryWriter {
 		m.set(wooId, item);
 	}
 
+	/** Lookup ignoring the run's locale, for finding a translation sibling imported in another language. */
+	async findAnyLocale(collection: string, wooId: number): Promise<EntryItem | undefined> {
+		return this.client.findByField(collection, "woo_id", wooId);
+	}
+
 	async find(collection: string, wooId: number): Promise<EntryItem | undefined> {
 		const cached = this.entryFor(collection, wooId);
 		if (cached) return cached;
@@ -52,6 +57,8 @@ export class EntryWriter {
 		publish: boolean;
 		createdAt?: string | undefined;
 		taxonomies?: Record<string, string[]> | undefined;
+		/** EmDash entry id (any locale) this entry is a translation of. Only used on create. */
+		translationOf?: string | undefined;
 	}): Promise<EntryItem> {
 		const existing = await this.find(opts.collection, opts.wooId);
 		if (this.dryRun) {
@@ -67,6 +74,7 @@ export class EntryWriter {
 			// own publish behaviour was not consistent across entries in testing.
 			const body: Record<string, unknown> = { data: opts.data, slug: opts.slug, status: "draft" };
 			if (this.locale) body.locale = this.locale;
+			if (opts.translationOf) body.translationOf = opts.translationOf;
 			if (opts.createdAt) {
 				body.createdAt = opts.createdAt;
 				if (opts.publish) body.publishedAt = opts.createdAt;

@@ -77,6 +77,10 @@ export interface WooProduct {
 	grouped_products: number[];
 	menu_order: number;
 	meta_data: Array<{ id: number; key: string; value: unknown }>;
+	/** Added by WC Multilang 1.3.0+ (language code, empty when none). */
+	wcml_language?: string;
+	/** Added by WC Multilang 1.3.0+: { lang: product id } including this product. */
+	wcml_translations?: Record<string, number>;
 }
 
 export interface WooCategory {
