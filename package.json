@@ -1,0 +1,53 @@
+{
+  "name": "woo2emdash",
+  "version": "0.1.0",
+  "description": "Migrate a WooCommerce catalog into EmDash CMS collections",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "woo2emdash": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "node --experimental-strip-types src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test \"test/**/*.test.ts\"",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@emdash-cms/gutenberg-to-portable-text": "^0.37.0"
+  },
+  "author": "Rafael Minuesa",
+  "keywords": [
+    "woocommerce",
+    "emdash",
+    "emdash-cms",
+    "migration",
+    "import",
+    "wordpress",
+    "astro"
+  ],
+  "homepage": "https://prowoos.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ProWoos-Devs/woo2emdash.git",
+    "directory": "woo2emdash"
+  },
+  "bugs": {
+    "url": "https://github.com/ProWoos-Devs/woo2emdash/issues"
+  }
+}

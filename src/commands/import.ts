@@ -1,0 +1,198 @@
+import type { Cli } from "../config.ts";
+import { EmDashClient } from "../emdash/client.ts";
+import { entrySlug, gmtDate, languagePrefix, productData, variationData, type StoreUnits } from "../import/convert.ts";
+import { EntryWriter } from "../import/entries.ts";
+import { relinkImages } from "../import/images.ts";
+import { MediaImporter, type MediaValue } from "../import/media.ts";
+import { TermSync } from "../import/terms.ts";
+import { log } from "../log.ts";
+import { PRODUCTS, VARIATIONS } from "../schema/catalog.ts";
+import { WooClient } from "../woo/client.ts";
+import type { WooProduct, WooSetting, WooVariation } from "../woo/types.ts";
+
+interface Pending {
+	product: WooProduct;
+	entryId: string;
+	publish: boolean;
+}
+
+async function storeUnits(woo: WooClient): Promise<StoreUnits> {
+	const settings = [
+		...((await woo.optional<WooSetting[]>("settings/general")) ?? []),
+		...((await woo.optional<WooSetting[]>("settings/products")) ?? []),
+	];
+	const get = (id: string) => {
+		const v = settings.find((s) => s.id === id)?.value;
+		return typeof v === "string" && v !== "" ? v : undefined;
+	};
+	return {
+		currency: get("woocommerce_currency"),
+		weightUnit: get("woocommerce_weight_unit"),
+		dimensionUnit: get("woocommerce_dimension_unit"),
+	};
+}
+
+async function termAssignments(p: WooProduct, terms: TermSync): Promise<Record<string, string[]>> {
+	const out: Record<string, string[]> = {};
+	const add = async (taxonomy: string, slugs: Promise<string | undefined>[]) => {
+		const list = (await Promise.all(slugs)).filter((s): s is string => Boolean(s));
+		if (list.length > 0) out[taxonomy] = list;
+	};
+	await add("product_category", p.categories.map((c) => terms.ensureById("product_category", c.id)));
+	await add("product_tag", p.tags.map((t) => terms.ensureById("product_tag", t.id)));
+	if (p.brands) await add("product_brand", p.brands.map((b) => terms.ensureById("product_brand", b.id)));
+	for (const a of p.attributes) {
+		if (a.id === 0 || !a.slug) continue;
+		const taxonomy = terms.attributeTaxonomy(a.slug);
+		if (!taxonomy) continue;
+		await add(taxonomy, a.options.map((o) => terms.ensureByName(taxonomy, o)));
+	}
+	return out;
+}
+
+async function variationTerms(v: WooVariation, terms: TermSync): Promise<Record<string, string[]>> {
+	const out: Record<string, string[]> = {};
+	for (const a of v.attributes) {
+		if (a.id === 0 || !a.slug || !a.option) continue;
+		const taxonomy = terms.attributeTaxonomy(a.slug);
+		const slug = taxonomy ? await terms.ensureByName(taxonomy, a.option) : undefined;
+		if (taxonomy && slug) out[taxonomy] = [slug];
+	}
+	return out;
+}
+
+export async function runImport(cli: Cli): Promise<boolean> {
+	const dryRun = cli.flags.dryRun;
+	const wooCfg = cli.woo();
+	const emdashCfg = cli.emdash();
+	const woo = new WooClient(wooCfg);
+	const emdash = new EmDashClient(emdashCfg);
+	const media = new MediaImporter(emdash, dryRun || cli.flags.skipMedia);
+	const locale = cli.flags.locale;
+	const writer = new EntryWriter(emdash, dryRun, locale);
+	const terms = new TermSync(woo, emdash, dryRun, locale);
+	let relinkedImages = 0;
+	const errors: string[] = [];
+
+	log.step(`${dryRun ? "Dry run: " : ""}importing ${wooCfg.url} into ${emdashCfg.url}${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
+
+	const collections = new Set((await emdash.collections()).map((c) => c.slug));
+	if (!collections.has(PRODUCTS) || !collections.has(VARIATIONS)) {
+		log.error(`Collections ${PRODUCTS} and ${VARIATIONS} are missing. Run "schema apply" first.`);
+		return false;
+	}
+
+	const units = await storeUnits(woo);
+	log.info(`store currency ${units.currency ?? "?"}, weight ${units.weightUnit ?? "?"}, dimensions ${units.dimensionUnit ?? "?"}`);
+
+	log.step("Terms");
+	await terms.load();
+
+	log.step("Products");
+	const pending: Pending[] = [];
+	let seen = 0;
+	const productParams: Record<string, string> = { status: "any" };
+	if (cli.flags.since) {
+		productParams.modified_after = new Date(cli.flags.since).toISOString();
+		log.info(`only products modified after ${productParams.modified_after}`);
+	}
+	for await (const p of woo.all<WooProduct>("products", productParams, undefined)) {
+		if (cli.flags.lang && languagePrefix(p.permalink) !== cli.flags.lang.toLowerCase()) continue;
+		if (cli.flags.limit !== undefined && seen >= cli.flags.limit) break;
+		seen += 1;
+		try {
+			const [first, ...rest] = p.images;
+			const featured = await media.image(first);
+			const gallery = (await Promise.all(rest.map((img) => media.image(img)))).filter((m): m is MediaValue => Boolean(m));
+			const publish = p.status === "publish";
+			const data = productData(p, units, terms.attributeTaxonomy, featured, gallery);
+			if (Array.isArray(data.content) && data.content.length > 0) {
+				const r = await relinkImages(data.content, media);
+				data.content = r.blocks;
+				relinkedImages += r.relinked;
+			}
+			const entry = await writer.upsert({
+				collection: PRODUCTS,
+				wooId: p.id,
+				slug: entrySlug(p.slug, p.id),
+				data,
+				publish,
+				createdAt: gmtDate(p.date_created_gmt),
+				taxonomies: await termAssignments(p, terms),
+			});
+			pending.push({ product: p, entryId: entry.id, publish });
+			log.info(`${p.type.padEnd(8)} ${p.id} ${p.name}${cli.flags.skipMedia ? "" : ` (${p.images.length} images)`}`);
+		} catch (e) {
+			const msg = `product ${p.id} ${p.name}: ${e instanceof Error ? e.message : String(e)}`;
+			errors.push(msg);
+			log.error(msg);
+		}
+	}
+
+	let variationsDone = 0;
+	if (!cli.flags.skipVariations) {
+		log.step("Variations");
+		for (const { product, entryId, publish } of pending) {
+			if (product.variations.length === 0) continue;
+			for await (const v of woo.all<WooVariation>(`products/${product.id}/variations`, { status: "any" })) {
+				try {
+					const featured = await media.image(v.image ?? undefined);
+					const data = variationData(v, product.name, entryId, units, terms.attributeTaxonomy, featured);
+					if (Array.isArray(data.content) && data.content.length > 0) {
+						const r = await relinkImages(data.content, media);
+						data.content = r.blocks;
+						relinkedImages += r.relinked;
+					}
+					await writer.upsert({
+						collection: VARIATIONS,
+						wooId: v.id,
+						slug: `${entrySlug(product.slug, product.id)}-${v.id}`,
+						data,
+						publish: publish && v.status === "publish",
+						createdAt: gmtDate(v.date_created_gmt),
+						taxonomies: await variationTerms(v, terms),
+					});
+					variationsDone += 1;
+				} catch (e) {
+					const msg = `variation ${v.id} of ${product.name}: ${e instanceof Error ? e.message : String(e)}`;
+					errors.push(msg);
+					log.error(msg);
+				}
+			}
+			log.info(`${product.variations.length} variations of ${product.name}`);
+		}
+	}
+
+	log.step("Cross references");
+	let linked = 0;
+	const resolve = (ids: number[]) => ids.map((id) => writer.entryFor(PRODUCTS, id)?.id).filter((id): id is string => Boolean(id));
+	for (const { product, entryId, publish } of pending) {
+		const data: Record<string, unknown> = {};
+		const up = resolve(product.upsell_ids);
+		const cross = resolve(product.cross_sell_ids);
+		const grouped = resolve(product.grouped_products);
+		if (up.length) data.upsells = up;
+		if (cross.length) data.cross_sells = cross;
+		if (grouped.length) data.grouped_products = grouped;
+		if (Object.keys(data).length === 0) continue;
+		try {
+			await writer.patch(PRODUCTS, entryId, data, publish);
+			linked += 1;
+		} catch (e) {
+			const msg = `references of ${product.name}: ${e instanceof Error ? e.message : String(e)}`;
+			errors.push(msg);
+			log.error(msg);
+		}
+	}
+
+	log.step("Summary");
+	log.ok(
+		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references.`,
+	);
+	if (!cli.flags.skipMedia && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.`);
+	if (errors.length > 0) {
+		log.error(`${errors.length} errors:`);
+		for (const e of errors) log.error(`  ${e}`);
+	}
+	return errors.length === 0;
+}

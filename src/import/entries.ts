@@ -1,0 +1,127 @@
+import type { EmDashClient, EntryItem } from "../emdash/client.ts";
+
+/**
+ * Idempotent writes keyed on the `woo_id` field. Each collection's entries are
+ * looked up by indexed field filter, so re-runs update instead of duplicating.
+ */
+export class EntryWriter {
+	private readonly known = new Map<string, Map<number, EntryItem>>();
+	created = 0;
+	updated = 0;
+
+	private readonly client: EmDashClient;
+	private readonly dryRun: boolean;
+	private readonly locale: string | undefined;
+
+	constructor(client: EmDashClient, dryRun: boolean, locale?: string) {
+		this.client = client;
+		this.dryRun = dryRun;
+		this.locale = locale;
+	}
+
+	entryFor(collection: string, wooId: number): EntryItem | undefined {
+		return this.known.get(collection)?.get(wooId);
+	}
+
+	private remember(collection: string, wooId: number, item: EntryItem) {
+		let m = this.known.get(collection);
+		if (!m) {
+			m = new Map();
+			this.known.set(collection, m);
+		}
+		m.set(wooId, item);
+	}
+
+	async find(collection: string, wooId: number): Promise<EntryItem | undefined> {
+		const cached = this.entryFor(collection, wooId);
+		if (cached) return cached;
+		const found = await this.client.findByField(collection, "woo_id", wooId, this.locale);
+		if (found) this.remember(collection, wooId, found);
+		return found;
+	}
+
+	/**
+	 * Create or update one entry. `publish` mirrors WooCommerce's publish status;
+	 * everything else lands as a draft.
+	 */
+	async upsert(opts: {
+		collection: string;
+		wooId: number;
+		slug: string;
+		data: Record<string, unknown>;
+		publish: boolean;
+		createdAt?: string | undefined;
+		taxonomies?: Record<string, string[]> | undefined;
+	}): Promise<EntryItem> {
+		const existing = await this.find(opts.collection, opts.wooId);
+		if (this.dryRun) {
+			const item: EntryItem = existing ?? { id: `dry-run:${opts.collection}:${opts.wooId}`, slug: opts.slug, status: "draft", data: {} };
+			if (existing) this.updated += 1;
+			else this.created += 1;
+			this.remember(opts.collection, opts.wooId, item);
+			return item;
+		}
+
+		if (!existing) {
+			// Always create as a draft and publish explicitly: the create endpoint's
+			// own publish behaviour was not consistent across entries in testing.
+			const body: Record<string, unknown> = { data: opts.data, slug: opts.slug, status: "draft" };
+			if (this.locale) body.locale = this.locale;
+			if (opts.createdAt) {
+				body.createdAt = opts.createdAt;
+				if (opts.publish) body.publishedAt = opts.createdAt;
+			}
+			if (opts.taxonomies && Object.keys(opts.taxonomies).length > 0) body.taxonomies = opts.taxonomies;
+			let item: EntryItem;
+			try {
+				item = await this.client.createEntry(opts.collection, body);
+			} catch (e) {
+				// Slug taken by an unrelated entry (multilingual duplicates, earlier manual content): retry with a unique slug.
+				if (e instanceof Error && /slug/i.test(e.message)) {
+					body.slug = `${opts.slug}-${opts.wooId}`;
+					item = await this.client.createEntry(opts.collection, body);
+				} else {
+					throw e;
+				}
+			}
+			if (opts.publish) {
+				await this.client.publishEntry(opts.collection, item.id);
+				item = { ...item, status: "published" };
+			}
+			this.created += 1;
+			this.remember(opts.collection, opts.wooId, item);
+			return item;
+		}
+
+		const body: Record<string, unknown> = { data: opts.data, skipRevision: true };
+		if (this.locale) body.locale = this.locale;
+		if (existing.slug !== opts.slug && !existing.slug.startsWith(`${opts.slug}-`)) body.slug = opts.slug;
+		if (opts.taxonomies) body.taxonomies = opts.taxonomies;
+		let item: EntryItem;
+		try {
+			item = await this.client.updateEntry(opts.collection, existing.id, body);
+		} catch (e) {
+			if (body.slug && e instanceof Error && /slug/i.test(e.message)) {
+				delete body.slug;
+				item = await this.client.updateEntry(opts.collection, existing.id, body);
+			} else {
+				throw e;
+			}
+		}
+		if (opts.publish) await this.client.publishEntry(opts.collection, existing.id).catch(() => undefined);
+		if (!opts.publish && existing.status === "published") await this.client.unpublishEntry(opts.collection, existing.id).catch(() => undefined);
+		this.updated += 1;
+		const merged = { ...item, status: opts.publish ? "published" : item.status };
+		this.remember(opts.collection, opts.wooId, merged);
+		return merged;
+	}
+
+	/** Second-pass update of a few fields (used for cross references once every id is known). */
+	async patch(collection: string, id: string, data: Record<string, unknown>, publish: boolean): Promise<void> {
+		if (this.dryRun) return;
+		const body: Record<string, unknown> = { data, skipRevision: true };
+		if (this.locale) body.locale = this.locale;
+		await this.client.updateEntry(collection, id, body);
+		if (publish) await this.client.publishEntry(collection, id).catch(() => undefined);
+	}
+}

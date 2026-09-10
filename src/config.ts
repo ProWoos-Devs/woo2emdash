@@ -1,0 +1,130 @@
+import { parseArgs } from "node:util";
+
+export interface WooConfig {
+	url: string;
+	consumerKey: string;
+	consumerSecret: string;
+}
+
+export interface EmDashConfig {
+	url: string;
+	token: string | undefined;
+}
+
+export interface Cli {
+	command: string[];
+	flags: {
+		json: boolean;
+		dryRun: boolean;
+		help: boolean;
+		lang: string | undefined;
+		locale: string | undefined;
+		out: string | undefined;
+		pattern: string | undefined;
+		since: string | undefined;
+		limit: number | undefined;
+		skipMedia: boolean;
+		skipVariations: boolean;
+	};
+	woo: () => WooConfig;
+	emdash: () => EmDashConfig;
+}
+
+const OPTIONS = {
+	"woo-url": { type: "string" },
+	"woo-key": { type: "string" },
+	"woo-secret": { type: "string" },
+	"emdash-url": { type: "string" },
+	"emdash-token": { type: "string" },
+	lang: { type: "string" },
+	locale: { type: "string" },
+	out: { type: "string" },
+	pattern: { type: "string" },
+	since: { type: "string" },
+	limit: { type: "string" },
+	json: { type: "boolean", default: false },
+	"dry-run": { type: "boolean", default: false },
+	"skip-media": { type: "boolean", default: false },
+	"skip-variations": { type: "boolean", default: false },
+	help: { type: "boolean", short: "h", default: false },
+} as const;
+
+export function parseCli(argv: string[]): Cli {
+	const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+	const env = process.env;
+
+	const woo = (): WooConfig => {
+		const url = values["woo-url"] ?? env.WOO_URL;
+		const consumerKey = values["woo-key"] ?? env.WOO_CONSUMER_KEY;
+		const consumerSecret = values["woo-secret"] ?? env.WOO_CONSUMER_SECRET;
+		if (!url || !consumerKey || !consumerSecret) {
+			throw new Error(
+				"WooCommerce connection missing. Pass --woo-url, --woo-key and --woo-secret, or set WOO_URL, WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET.",
+			);
+		}
+		return { url: url.replace(/\/+$/, ""), consumerKey, consumerSecret };
+	};
+
+	const emdash = (): EmDashConfig => ({
+		url: (values["emdash-url"] ?? env.EMDASH_URL ?? "http://127.0.0.1:4321").replace(/\/+$/, ""),
+		token: values["emdash-token"] ?? env.EMDASH_TOKEN,
+	});
+
+	if (values.since !== undefined && Number.isNaN(new Date(values.since).getTime())) {
+		throw new Error("--since must be an ISO 8601 date, e.g. 2026-09-01 or 2026-09-01T00:00:00Z.");
+	}
+	const limitRaw = values.limit;
+	const limit = limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10);
+	if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+		throw new Error("--limit must be a positive integer.");
+	}
+
+	return {
+		command: positionals,
+		flags: {
+			json: values.json,
+			dryRun: values["dry-run"],
+			help: values.help,
+			lang: values.lang,
+			locale: values.locale,
+			out: values.out,
+			pattern: values.pattern,
+			since: values.since,
+			limit,
+			skipMedia: values["skip-media"],
+			skipVariations: values["skip-variations"],
+		},
+		woo,
+		emdash,
+	};
+}
+
+export const HELP = `woo2emdash <command> [options]
+
+Commands
+  analyze          Read the WooCommerce catalog and report what would be imported
+  schema show      Print the target EmDash schema (collections, fields, taxonomies)
+  schema apply     Create the target schema in EmDash, skipping anything that already exists
+  import           Copy terms, products, variations and images into EmDash (safe to re-run)
+  redirects        Write a redirect map from the old WooCommerce product URLs to the EmDash ones
+
+Connection (flags override environment variables)
+  --woo-url <url>          WOO_URL              Store URL, e.g. https://shop.example.com
+  --woo-key <ck_...>       WOO_CONSUMER_KEY     WooCommerce REST API consumer key (Read permission is enough)
+  --woo-secret <cs_...>    WOO_CONSUMER_SECRET  WooCommerce REST API consumer secret
+  --emdash-url <url>       EMDASH_URL           EmDash site URL (default http://127.0.0.1:4321)
+  --emdash-token <token>   EMDASH_TOKEN         EmDash API token. Omitted on localhost, the dev bypass is used.
+
+Options
+  --lang <code>            Only products whose permalink starts with /<code>/ (multilingual stores)
+  --locale <code>          Store entries and terms under this EmDash locale (must be configured on the site)
+  --out <file>             redirects: write the map to this file instead of stdout
+  --pattern <pattern>      redirects: destination pattern, e.g. /products/{slug} (default: the collection's URL pattern)
+  --since <date>           import: only products modified in WooCommerce after this date (incremental runs)
+  --limit <n>              Stop after n products (for quick checks)
+  --dry-run                Report what would happen without writing to EmDash
+  --skip-media             Do not download or upload images
+  --skip-variations        Import products only
+  --json                   Machine-readable output
+  -h, --help               This text
+`;
