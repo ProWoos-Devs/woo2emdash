@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import { parseArgs } from "node:util";
 
 export interface WooConfig {
@@ -24,6 +25,7 @@ export interface Cli {
 		since: string | undefined;
 		limit: number | undefined;
 		skipMedia: boolean;
+		mediaOrigins: string[];
 		skipVariations: boolean;
 	};
 	woo: () => WooConfig;
@@ -44,10 +46,25 @@ const OPTIONS = {
 	limit: { type: "string" },
 	json: { type: "boolean", default: false },
 	"dry-run": { type: "boolean", default: false },
+	"media-origin": { type: "string", multiple: true },
 	"skip-media": { type: "boolean", default: false },
 	"skip-variations": { type: "boolean", default: false },
 	help: { type: "boolean", short: "h", default: false },
 } as const;
+
+/** Only an explicitly configured loopback service may receive credentials over HTTP. */
+export function serviceUrl(input: string): URL {
+	const url = new URL(input);
+	const host = url.hostname;
+	const loopback = host === "localhost" || host === "[::1]" || (isIPv4(host) && host.startsWith("127."));
+	if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) {
+		throw new Error("Use HTTPS for remote connections. HTTP is supported on loopback only.");
+	}
+	if (url.username || url.password || url.search || url.hash) {
+		throw new Error("Service URLs must not contain credentials, a query, or a fragment.");
+	}
+	return url;
+}
 
 export function parseCli(argv: string[]): Cli {
 	const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
@@ -62,11 +79,11 @@ export function parseCli(argv: string[]): Cli {
 				"WooCommerce connection missing. Pass --woo-url, --woo-key and --woo-secret, or set WOO_URL, WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET.",
 			);
 		}
-		return { url: url.replace(/\/+$/, ""), consumerKey, consumerSecret };
+		return { url: serviceUrl(url).href.replace(/\/+$/, ""), consumerKey, consumerSecret };
 	};
 
 	const emdash = (): EmDashConfig => ({
-		url: (values["emdash-url"] ?? env.EMDASH_URL ?? "http://127.0.0.1:4321").replace(/\/+$/, ""),
+		url: serviceUrl(values["emdash-url"] ?? env.EMDASH_URL ?? "http://127.0.0.1:4321").href.replace(/\/+$/, ""),
 		token: values["emdash-token"] ?? env.EMDASH_TOKEN,
 	});
 
@@ -92,6 +109,11 @@ export function parseCli(argv: string[]): Cli {
 			since: values.since,
 			limit,
 			skipMedia: values["skip-media"],
+			mediaOrigins: (values["media-origin"] ?? []).map((input) => {
+				const url = serviceUrl(input);
+				if (url.pathname !== "/") throw new Error("--media-origin expects an origin without a path.");
+				return url.origin;
+			}),
 			skipVariations: values["skip-variations"],
 		},
 		woo,
@@ -123,6 +145,7 @@ Options
   --since <date>           import: only products modified in WooCommerce after this date (incremental runs)
   --limit <n>              Stop after n products (for quick checks)
   --dry-run                Report what would happen without writing to EmDash
+  --media-origin <origin>   Trust an additional image CDN origin (repeatable)
   --skip-media             Do not download or upload images
   --skip-variations        Import products only
   --json                   Machine-readable output

@@ -11,7 +11,7 @@ async function main(): Promise<number> {
 	const [cmd, sub] = cli.command;
 	if (cli.flags.help || !cmd) {
 		process.stdout.write(HELP);
-		return cmd ? 0 : 1;
+		return cli.flags.help ? 0 : 1;
 	}
 	switch (`${cmd} ${sub ?? ""}`.trim()) {
 		case "analyze":
@@ -36,8 +36,8 @@ async function main(): Promise<number> {
 }
 
 main()
-	.then((code) => process.exit(code))
+	.then((code) => { process.exitCode = code; })
 	.catch((e: unknown) => {
 		log.error(e instanceof Error ? e.message : String(e));
-		process.exit(1);
+		process.exitCode = 1;
 	});

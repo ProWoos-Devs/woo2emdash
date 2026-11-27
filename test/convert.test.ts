@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { entrySlug, gmtDate, int, languagePrefix, num, stripHtml, toPortableText } from "../src/import/convert.ts";
 import { attributeTaxonomyName } from "../src/schema/catalog.ts";
+import { variationData, productData } from "../src/import/convert.ts";
 
 test("num and int handle WooCommerce's string numbers and blanks", () => {
 	assert.equal(num("170"), 170);
@@ -53,4 +54,41 @@ test("toPortableText handles classic HTML and Gutenberg markup", () => {
 	assert.equal(blocks.length, 1);
 	assert.equal(blocks[0]?._type, "block");
 	assert.deepEqual(toPortableText("   "), []);
+});
+
+test("WooCommerce empty values clear stale commerce and gallery fields", () => {
+	const emptyProduct = {
+		id: 7, name: "Fixture", slug: "fixture", permalink: "https://shop.test/fixture",
+		date_created_gmt: "", date_modified_gmt: "", type: "simple", status: "publish", featured: false,
+		catalog_visibility: "visible", description: "", short_description: "", sku: "", global_unique_id: "",
+		price: "", regular_price: "", sale_price: "", date_on_sale_from_gmt: null, date_on_sale_to_gmt: null,
+		virtual: false, downloadable: false, downloads: [], download_limit: -1, download_expiry: -1,
+		external_url: "", button_text: "", tax_status: "taxable", tax_class: "", manage_stock: false,
+		stock_quantity: null, stock_status: "instock", backorders: "no", low_stock_amount: null,
+		sold_individually: false, weight: "", dimensions: { length: "", width: "", height: "" },
+		shipping_class: "", reviews_allowed: true, average_rating: "0", rating_count: 0,
+		upsell_ids: [], cross_sell_ids: [], parent_id: 0, purchase_note: "", categories: [], tags: [],
+		images: [], attributes: [], default_attributes: [], variations: [], grouped_products: [], menu_order: 0, meta_data: [],
+	};
+	const data = productData(emptyProduct, { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" }, () => null, undefined, []);
+	assert.equal(data.sale_price, null);
+	assert.equal(data.sku, null);
+	assert.equal(data.featured_image, null);
+	assert.deepEqual(data.gallery, []);
+	assert.deepEqual(data.product_links, undefined);
+});
+
+test("variation stock inheritance is stored explicitly", () => {
+	const variation = {
+		id: 9, name: "", permalink: "https://shop.test/fixture", date_created_gmt: "", date_modified_gmt: "",
+		description: "", sku: "", price: "", regular_price: "", sale_price: "", date_on_sale_from_gmt: null,
+		date_on_sale_to_gmt: null, status: "publish", virtual: false, downloadable: false, downloads: [],
+		download_limit: -1, download_expiry: -1, tax_status: "taxable" as const, tax_class: "",
+		manage_stock: "parent" as const, stock_quantity: null, stock_status: "instock" as const, backorders: "no" as const,
+		low_stock_amount: null, weight: "", dimensions: { length: "", width: "", height: "" }, shipping_class: "",
+		image: null, attributes: [], menu_order: 0, parent_id: 7,
+	};
+	const data = variationData(variation, "Fixture", "entry-7", { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" }, () => null, undefined);
+	assert.equal(data.manage_stock, false);
+	assert.equal(data.stock_managed_by_parent, true);
 });

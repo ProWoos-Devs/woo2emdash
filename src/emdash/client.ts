@@ -88,7 +88,7 @@ export class EmDashClient {
 			h.set("Content-Type", "application/json");
 			payload = JSON.stringify(body);
 		}
-		const res = await fetch(`${this.base}${path}`, { method, headers: h, body: payload });
+		const res = await fetch(`${this.base}${path}`, { method, headers: h, body: payload, redirect: "error" });
 		const text = await res.text();
 		let json: { success?: boolean; data?: T; error?: { code?: string; message?: string } } = {};
 		try {

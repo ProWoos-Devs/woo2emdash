@@ -9,6 +9,33 @@ interface TermRef {
 	id: string;
 }
 
+// Allocate from the entire source taxonomy, including terms outside a limited run.
+// Reserve natural slugs first so a generated suffix cannot steal another term's slug.
+function assignSlugs(terms: WooTerm[], existing: Map<string, { label: string }>): Map<number, string> {
+	const groups = new Map<string, WooTerm[]>();
+	for (const term of terms.sort((a, b) => a.id - b.id)) {
+		const slug = termSlug(term);
+		const group = groups.get(slug) ?? [];
+		group.push(term);
+		groups.set(slug, group);
+	}
+	const reserved = new Set(groups.keys());
+	const result = new Map<number, string>();
+	for (const [base, group] of groups) {
+		const label = existing.get(base)?.label;
+		const owner = group.find((term) => term.name === label);
+		if (owner) result.set(owner.id, base);
+		for (const term of group) {
+			if (term === owner) continue;
+			let slug = `${base}-${term.id}`;
+			while (reserved.has(slug)) slug += `-${term.id}`;
+			reserved.add(slug);
+			result.set(term.id, slug);
+		}
+	}
+	return result;
+}
+
 /**
  * Creates EmDash terms on demand, only for terms that imported products
  * reference (plus their ancestors), and remembers the mapping so entries can
@@ -32,8 +59,7 @@ export class TermSync {
 	private readonly emdashTerms = new Map<string, Map<string, TermRef>>();
 	/** taxonomy -> woo term id -> EmDash term */
 	private readonly resolved = new Map<string, Map<number, TermRef>>();
-	/** taxonomy -> slug -> woo term id that claimed it in this run */
-	private readonly slugOwner = new Map<string, Map<string, number>>();
+	private readonly sourceSlugs = new Map<string, Map<number, string>>();
 	/** taxonomy -> woo term id -> in-flight resolution, so concurrent callers share one create */
 	private readonly inflight = new Map<string, Map<number, Promise<TermRef | undefined>>>();
 	/** woo attribute taxonomy slug (pa_color) -> EmDash taxonomy name (pa_color) */
@@ -66,14 +92,14 @@ export class TermSync {
 	/** EmDash slug for a WooCommerce term id, creating the term (and its ancestors) when needed. */
 	async ensureById(taxonomy: string, wooId: number): Promise<string | undefined> {
 		const term = this.wooTerms.get(taxonomy)?.get(wooId);
-		if (!term) return undefined;
+		if (!term) throw new Error(`Missing WooCommerce term in ${taxonomy}: ${wooId}`);
 		return (await this.ensure(taxonomy, term))?.slug;
 	}
 
 	/** Same, for attribute options, which WooCommerce reports by name. */
 	async ensureByName(taxonomy: string, name: string): Promise<string | undefined> {
 		const term = this.wooByName.get(taxonomy)?.get(name.trim().toLowerCase());
-		if (!term) return undefined;
+		if (!term) throw new Error(`Missing WooCommerce term in ${taxonomy}: ${name}`);
 		return (await this.ensure(taxonomy, term))?.slug;
 	}
 
@@ -86,11 +112,11 @@ export class TermSync {
 		}
 		this.wooTerms.set(taxonomy, byId);
 		this.wooByName.set(taxonomy, byName);
-		const existing = new Map<string, TermRef>();
-		for (const t of await this.emdash.terms(taxonomy, this.locale)) existing.set(t.slug, { slug: t.slug, id: t.id });
-		this.emdashTerms.set(taxonomy, existing);
+		const existingTerms = await this.emdash.terms(taxonomy, this.locale);
+		const existing = new Map(existingTerms.map((t) => [t.slug, { label: t.label, id: t.id }]));
+		this.emdashTerms.set(taxonomy, new Map([...existing].map(([slug, term]) => [slug, { slug, id: term.id }])));
 		this.resolved.set(taxonomy, new Map());
-		this.slugOwner.set(taxonomy, new Map());
+		this.sourceSlugs.set(taxonomy, assignSlugs([...byId.values()], existing));
 		this.inflight.set(taxonomy, new Map());
 		log.info(`${taxonomy}: ${byId.size} terms in WooCommerce, ${existing.size} already in EmDash`);
 	}
@@ -121,14 +147,16 @@ export class TermSync {
 		}
 
 		const existing = this.emdashTerms.get(taxonomy)!;
-		const owners = this.slugOwner.get(taxonomy)!;
-		// Two WooCommerce terms can share a slug (one per language). The first one
-		// in this run keeps the plain slug, later ones get their WooCommerce id appended.
-		let slug = termSlug(term);
-		const owner = owners.get(slug);
-		if (owner !== undefined && owner !== term.id) slug = `${slug}-${term.id}`;
+		const slugs = this.sourceSlugs.get(taxonomy)!;
+		let slug = slugs.get(term.id)!;
 		let ref = existing.get(slug);
 		if (!ref) {
+			if (this.dryRun) {
+				ref = { slug, id: `dry-run:${slug}` };
+				existing.set(slug, ref);
+				this.resolved.get(taxonomy)!.set(term.id, ref);
+				return ref;
+			}
 			ref = await this.create(taxonomy, slug, term, parent);
 			if (!ref) {
 				// Conflict: someone else holds that slug in EmDash. Re-read the list
@@ -137,7 +165,8 @@ export class TermSync {
 				ref = existing.get(slug);
 			}
 			if (!ref) {
-				slug = `${termSlug(term)}-${term.id}`;
+				const reserved = new Set(slugs.values());
+				do { slug += `-${term.id}`; } while (reserved.has(slug));
 				ref = existing.get(slug) ?? (await this.create(taxonomy, slug, term, parent));
 				if (!ref) {
 					await this.reload(taxonomy);
@@ -148,7 +177,6 @@ export class TermSync {
 			existing.set(slug, ref);
 			this.created += 1;
 		}
-		owners.set(slug, term.id);
 		this.resolved.get(taxonomy)!.set(term.id, ref);
 		return ref;
 	}

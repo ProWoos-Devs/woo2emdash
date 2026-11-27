@@ -2,7 +2,7 @@ import type { Cli } from "../config.ts";
 import { EmDashClient } from "../emdash/client.ts";
 import { entrySlug, gmtDate, productData, productLanguage, variationData, type StoreUnits } from "../import/convert.ts";
 import { EntryWriter } from "../import/entries.ts";
-import { relinkImages } from "../import/images.ts";
+import { hasImageBlock, relinkImages } from "../import/images.ts";
 import { MediaImporter, type MediaValue } from "../import/media.ts";
 import { TermSync } from "../import/terms.ts";
 import { log } from "../log.ts";
@@ -67,7 +67,8 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const emdashCfg = cli.emdash();
 	const woo = new WooClient(wooCfg);
 	const emdash = new EmDashClient(emdashCfg);
-	const media = new MediaImporter(emdash, dryRun || cli.flags.skipMedia);
+	const mediaOrigins = new Set([new URL(wooCfg.url).origin, ...cli.flags.mediaOrigins]);
+	const media = cli.flags.skipMedia ? undefined : new MediaImporter(emdash, mediaOrigins);
 	const locale = cli.flags.locale;
 	const writer = new EntryWriter(emdash, dryRun, locale);
 	const terms = new TermSync(woo, emdash, dryRun, locale);
@@ -104,14 +105,23 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		seen += 1;
 		try {
 			const [first, ...rest] = p.images;
-			const featured = await media.image(first);
-			const gallery = (await Promise.all(rest.map((img) => media.image(img)))).filter((m): m is MediaValue => Boolean(m));
-			const publish = p.status === "publish";
+			const existing = await writer.find(PRODUCTS, p.id);
+			const featured = media ? await media.image(first) : existing?.data.featured_image as MediaValue | undefined;
+			const gallery: MediaValue[] = media
+				? (await Promise.all(rest.map((img) => media.image(img)))).filter((m): m is MediaValue => Boolean(m))
+				: ((existing?.data.gallery ?? []) as Array<{ image: MediaValue }>).map((item) => item.image);
+			const currentVisibility = (p as WooProduct & { post_status?: string }).post_status;
+			const publish = p.status === "publish" && !p.post_password && currentVisibility !== "private" && currentVisibility !== "draft";
 			const data = productData(p, units, terms.attributeTaxonomy, featured, gallery);
 			if (Array.isArray(data.content) && data.content.length > 0) {
-				const r = await relinkImages(data.content, media);
-				data.content = r.blocks;
-				relinkedImages += r.relinked;
+				if (media) {
+					const r = await relinkImages(data.content, media);
+					data.content = r.blocks;
+					relinkedImages += r.relinked;
+				} else if (hasImageBlock(data.content)) {
+					data.content = existing?.data.content ?? data.content;
+					if (!existing) throw new Error("--skip-media cannot create a product with description images. Remove --skip-media or omit those images.");
+				}
 			}
 			let translationOf: string | undefined;
 			if (locale && p.wcml_translations) {
@@ -151,9 +161,10 @@ export async function runImport(cli: Cli): Promise<boolean> {
 			if (product.variations.length === 0) continue;
 			for await (const v of woo.all<WooVariation>(`products/${product.id}/variations`, { status: "any" })) {
 				try {
-					const featured = await media.image(v.image ?? undefined);
+					const existing = await writer.find(VARIATIONS, v.id);
+					const featured = media ? await media.image(v.image ?? undefined) : existing?.data.featured_image as MediaValue | undefined;
 					const data = variationData(v, product.name, entryId, units, terms.attributeTaxonomy, featured);
-					if (Array.isArray(data.content) && data.content.length > 0) {
+					if (Array.isArray(data.content) && data.content.length > 0 && media) {
 						const r = await relinkImages(data.content, media);
 						data.content = r.blocks;
 						relinkedImages += r.relinked;
@@ -163,7 +174,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 						wooId: v.id,
 						slug: `${entrySlug(product.slug, product.id)}-${v.id}`,
 						data,
-						publish: publish && v.status === "publish",
+					publish: publish && v.status === "publish",
 						createdAt: gmtDate(v.date_created_gmt),
 						taxonomies: await variationTerms(v, terms),
 					});
@@ -180,16 +191,11 @@ export async function runImport(cli: Cli): Promise<boolean> {
 
 	log.step("Cross references");
 	let linked = 0;
-	const resolve = (ids: number[]) => ids.map((id) => writer.entryFor(PRODUCTS, id)?.id).filter((id): id is string => Boolean(id));
+	const ids = [...new Set(pending.flatMap(({ product }) => [...product.upsell_ids, ...product.cross_sell_ids, ...product.grouped_products]))];
+	const resolved = await writer.resolveReferences(ids);
+	const resolve = (ids: number[]) => ids.map((id) => resolved.get(id)).filter((id): id is string => Boolean(id));
 	for (const { product, entryId, publish } of pending) {
-		const data: Record<string, unknown> = {};
-		const up = resolve(product.upsell_ids);
-		const cross = resolve(product.cross_sell_ids);
-		const grouped = resolve(product.grouped_products);
-		if (up.length) data.upsells = up;
-		if (cross.length) data.cross_sells = cross;
-		if (grouped.length) data.grouped_products = grouped;
-		if (Object.keys(data).length === 0) continue;
+		const data = { product_links: { upsells: resolve(product.upsell_ids), cross_sells: resolve(product.cross_sell_ids), grouped_products: resolve(product.grouped_products) } };
 		try {
 			await writer.patch(PRODUCTS, entryId, data, publish);
 			linked += 1;
@@ -204,7 +210,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	log.ok(
 		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
 	);
-	if (!cli.flags.skipMedia && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.`);
+	if (media && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.`);
 	if (emdash.retries > 0) log.warn(`${emdash.retries} requests had to be retried (EmDash answered 429/5xx). On Cloudflare's free Workers plan that is the 10 ms CPU limit; the paid plan allows 30 s.`);
 	if (errors.length > 0) {
 		log.error(`${errors.length} errors:`);

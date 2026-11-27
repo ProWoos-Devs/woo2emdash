@@ -83,40 +83,42 @@ export interface AttributeJson {
 
 type Data = Record<string, unknown>;
 
-function put(data: Data, key: string, value: unknown): void {
-	if (value !== undefined) data[key] = value;
+// Missing API fields are omitted from a partial update. An explicitly empty
+// WooCommerce value clears the corresponding field in EmDash.
+function mapped<T, R>(value: T | undefined, convert: (value: T) => R | undefined): R | null | undefined {
+	return value === undefined ? undefined : convert(value) ?? null;
 }
 
 function commerceData(p: WooProduct | WooVariation, units: StoreUnits): Data {
-	const d: Data = {};
-	put(d, "sku", str(p.sku));
-	put(d, "gtin", str(p.global_unique_id));
-	put(d, "regular_price", num(p.regular_price));
-	put(d, "sale_price", num(p.sale_price));
-	put(d, "price", num(p.price));
-	put(d, "currency", units.currency);
-	put(d, "sale_from", gmtDate(p.date_on_sale_from_gmt));
-	put(d, "sale_to", gmtDate(p.date_on_sale_to_gmt));
-	put(d, "stock_status", p.stock_status);
-	put(d, "manage_stock", p.manage_stock);
-	put(d, "stock_quantity", int(p.stock_quantity));
-	put(d, "backorders", p.backorders);
-	put(d, "low_stock_amount", int(p.low_stock_amount));
-	put(d, "weight", num(p.weight));
-	put(d, "length", num(p.dimensions?.length));
-	put(d, "width", num(p.dimensions?.width));
-	put(d, "height", num(p.dimensions?.height));
-	put(d, "weight_unit", units.weightUnit);
-	put(d, "dimension_unit", units.dimensionUnit);
-	put(d, "shipping_class", str(p.shipping_class));
-	put(d, "tax_status", p.tax_status);
-	put(d, "tax_class", str(p.tax_class));
-	put(d, "virtual", p.virtual);
-	put(d, "downloadable", p.downloadable);
-	if (p.downloads.length > 0) d.downloads = p.downloads;
-	put(d, "download_limit", int(p.download_limit));
-	put(d, "download_expiry", int(p.download_expiry));
-	return d;
+	return {
+		sku: mapped(p.sku, str),
+		gtin: mapped(p.global_unique_id, str),
+		regular_price: mapped(p.regular_price, num),
+		sale_price: mapped(p.sale_price, num),
+		price: mapped(p.price, num),
+		currency: units.currency,
+		sale_from: mapped(p.date_on_sale_from_gmt, gmtDate),
+		sale_to: mapped(p.date_on_sale_to_gmt, gmtDate),
+		stock_status: p.stock_status,
+		manage_stock: p.manage_stock === "parent" ? false : p.manage_stock,
+		stock_quantity: mapped(p.stock_quantity, int),
+		backorders: p.backorders,
+		low_stock_amount: mapped(p.low_stock_amount, int),
+		weight: mapped(p.weight, num),
+		length: mapped(p.dimensions?.length, num),
+		width: mapped(p.dimensions?.width, num),
+		height: mapped(p.dimensions?.height, num),
+		weight_unit: units.weightUnit,
+		dimension_unit: units.dimensionUnit,
+		shipping_class: mapped(p.shipping_class, str),
+		tax_status: p.tax_status,
+		tax_class: mapped(p.tax_class, str),
+		virtual: p.virtual,
+		downloadable: p.downloadable,
+		downloads: p.downloads,
+		download_limit: mapped(p.download_limit, int),
+		download_expiry: mapped(p.download_expiry, int),
+	};
 }
 
 export function productData(
@@ -126,7 +128,15 @@ export function productData(
 	featured: MediaValue | undefined,
 	gallery: MediaValue[],
 ): Data {
-	const d: Data = {
+	const attributes: AttributeJson[] = p.attributes.map((a) => ({
+		name: a.name,
+		taxonomy: a.id > 0 && a.slug ? attributeTaxonomy(a.slug) : null,
+		woo_taxonomy: a.id > 0 && a.slug ? a.slug : null,
+		visible: a.visible,
+		variation: a.variation,
+		options: a.options,
+	}));
+	return {
 		title: p.name,
 		content: toPortableText(p.description),
 		product_type: ["simple", "variable", "grouped", "external"].includes(p.type) ? p.type : "simple",
@@ -138,29 +148,18 @@ export function productData(
 		reviews_allowed: p.reviews_allowed,
 		woo_id: p.id,
 		woo_permalink: p.permalink,
+		woo_modified: mapped(p.date_modified_gmt, gmtDate),
+		excerpt: mapped(p.short_description, (html) => str(stripHtml(html))),
+		featured_image: featured ?? null,
+		gallery: gallery.map((image) => ({ image })),
+		external_url: mapped(p.external_url, str),
+		button_text: mapped(p.button_text, str),
+		purchase_note: mapped(p.purchase_note, (html) => str(stripHtml(html))),
+		average_rating: mapped(p.average_rating, num),
+		rating_count: mapped(p.rating_count, int),
+		attributes,
+		default_attributes: p.default_attributes,
 	};
-	put(d, "excerpt", str(stripHtml(p.short_description)));
-	put(d, "featured_image", featured);
-	if (gallery.length > 0) d.gallery = gallery.map((image) => ({ image }));
-	put(d, "external_url", str(p.external_url));
-	put(d, "button_text", str(p.button_text));
-	put(d, "purchase_note", str(stripHtml(p.purchase_note ?? "")));
-	put(d, "average_rating", num(p.average_rating));
-	put(d, "rating_count", int(p.rating_count));
-	if (p.attributes.length > 0) {
-		const attrs: AttributeJson[] = p.attributes.map((a) => ({
-			name: a.name,
-			taxonomy: a.id > 0 && a.slug ? attributeTaxonomy(a.slug) : null,
-			woo_taxonomy: a.id > 0 && a.slug ? a.slug : null,
-			visible: a.visible,
-			variation: a.variation,
-			options: a.options,
-		}));
-		d.attributes = attrs;
-	}
-	if (p.default_attributes.length > 0) d.default_attributes = p.default_attributes;
-	put(d, "woo_modified", gmtDate(p.date_modified_gmt));
-	return d;
 }
 
 export function variationData(
@@ -172,26 +171,24 @@ export function variationData(
 	featured: MediaValue | undefined,
 ): Data {
 	const options = v.attributes.map((a) => a.option).filter(Boolean);
-	const d: Data = {
+	return {
 		title: str(v.name) ?? (options.length ? `${parentTitle} - ${options.join(", ")}` : `${parentTitle} #${v.id}`),
 		product: parentEntryId,
 		content: toPortableText(v.description),
 		...commerceData(v, units),
+		stock_managed_by_parent: v.manage_stock === "parent",
 		menu_order: v.menu_order,
 		woo_id: v.id,
 		woo_permalink: v.permalink,
-	};
-	put(d, "featured_image", featured);
-	if (v.attributes.length > 0) {
-		d.attributes = v.attributes.map((a) => ({
+		woo_modified: mapped(v.date_modified_gmt, gmtDate),
+		featured_image: featured ?? null,
+		attributes: v.attributes.map((a) => ({
 			name: a.name,
 			taxonomy: a.id > 0 && a.slug ? attributeTaxonomy(a.slug) : null,
 			woo_taxonomy: a.id > 0 && a.slug ? a.slug : null,
 			option: a.option,
-		}));
-	}
-	put(d, "woo_modified", gmtDate(v.date_modified_gmt));
-	return d;
+		})),
+	};
 }
 
 /** WooCommerce percent-encodes non-ASCII slugs; EmDash wants a plain one. */

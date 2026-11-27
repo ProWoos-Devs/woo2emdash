@@ -31,6 +31,8 @@ export interface WooProduct {
 	date_modified_gmt: string;
 	type: "simple" | "grouped" | "external" | "variable" | string;
 	status: "draft" | "pending" | "private" | "publish" | string;
+	post_password?: string;
+	post_status?: string;
 	featured: boolean;
 	catalog_visibility: "visible" | "catalog" | "search" | "hidden";
 	description: string;

@@ -1,4 +1,5 @@
 import type { EmDashClient, EntryItem } from "../emdash/client.ts";
+import { PRODUCTS } from "../schema/catalog.ts";
 
 /**
  * Idempotent writes keyed on the `woo_id` field. Each collection's entries are
@@ -45,6 +46,11 @@ export class EntryWriter {
 		return found;
 	}
 
+	async resolveReferences(wooIds: number[]): Promise<Map<number, string>> {
+		const entries = await Promise.all(wooIds.map(async (wooId) => [wooId, await this.find(PRODUCTS, wooId)] as const));
+		return new Map(entries.flatMap(([wooId, item]) => item ? [[wooId, item.id] as const] : []));
+	}
+
 	/**
 	 * Create or update one entry. `publish` mirrors WooCommerce's publish status;
 	 * everything else lands as a draft.
@@ -79,7 +85,7 @@ export class EntryWriter {
 				body.createdAt = opts.createdAt;
 				if (opts.publish) body.publishedAt = opts.createdAt;
 			}
-			if (opts.taxonomies && Object.keys(opts.taxonomies).length > 0) body.taxonomies = opts.taxonomies;
+			if (opts.taxonomies) body.taxonomies = opts.taxonomies;
 			let item: EntryItem;
 			try {
 				item = await this.client.createEntry(opts.collection, body);
@@ -116,10 +122,16 @@ export class EntryWriter {
 				throw e;
 			}
 		}
-		if (opts.publish) await this.client.publishEntry(opts.collection, existing.id).catch(() => undefined);
-		if (!opts.publish && existing.status === "published") await this.client.unpublishEntry(opts.collection, existing.id).catch(() => undefined);
+		let status = existing.status;
+		if (opts.publish && status !== "published") {
+			await this.client.publishEntry(opts.collection, existing.id);
+			status = "published";
+		} else if (!opts.publish && status === "published") {
+			await this.client.unpublishEntry(opts.collection, existing.id);
+			status = "draft";
+		}
 		this.updated += 1;
-		const merged = { ...item, status: opts.publish ? "published" : item.status };
+		const merged = { ...item, status };
 		this.remember(opts.collection, opts.wooId, merged);
 		return merged;
 	}
@@ -130,6 +142,6 @@ export class EntryWriter {
 		const body: Record<string, unknown> = { data, skipRevision: true };
 		if (this.locale) body.locale = this.locale;
 		await this.client.updateEntry(collection, id, body);
-		if (publish) await this.client.publishEntry(collection, id).catch(() => undefined);
+		if (publish) await this.client.publishEntry(collection, id);
 	}
 }

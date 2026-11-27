@@ -12,7 +12,11 @@ export async function relinkImages(blocks: unknown[], media: MediaImporter): Pro
 	const seen = new Map<string, Promise<{ id: string; src?: string } | undefined>>();
 
 	const walk = async (node: unknown): Promise<unknown> => {
-		if (Array.isArray(node)) return Promise.all(node.map(walk));
+		if (Array.isArray(node)) {
+			const result = [];
+			for (const child of node) result.push(await walk(child));
+			return result;
+		}
 		if (!node || typeof node !== "object") return node;
 		const obj = { ...(node as Record<string, unknown>) };
 		if (obj._type === "image" && obj.asset && typeof obj.asset === "object") {
@@ -41,4 +45,12 @@ export async function relinkImages(blocks: unknown[], media: MediaImporter): Pro
 
 	const out = (await walk(blocks)) as unknown[];
 	return { blocks: out, relinked };
+}
+
+
+/** Image-bearing descriptions must retain their uploaded references during a media-free rerun. */
+export function hasImageBlock(node: unknown): boolean {
+	if (!node || typeof node !== "object") return false;
+	if ("_type" in node && node._type === "image") return true;
+	return Object.values(node).some(hasImageBlock);
 }

@@ -13,7 +13,7 @@ export class WooClient {
 	async get<T>(path: string, params: Record<string, string | number> = {}): Promise<{ data: T; totalPages: number; total: number }> {
 		const url = new URL(`${this.base}/${path.replace(/^\//, "")}`);
 		for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
-		const res = await fetch(url, { headers: { Authorization: this.auth, Accept: "application/json" } });
+		const res = await fetch(url, { redirect: "error", headers: { Authorization: this.auth, Accept: "application/json" } });
 		if (!res.ok) {
 			let detail = "";
 			try {

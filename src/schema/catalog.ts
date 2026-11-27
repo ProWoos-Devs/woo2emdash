@@ -136,9 +136,7 @@ export const productsCollection: CollectionDef = {
 		{ slug: "rating_count", label: "Rating count", type: "integer", source: "rating_count" },
 		{ slug: "attributes", label: "Attributes", type: "json", source: "attributes, array of { name, taxonomy, visible, variation, options[] }; taxonomy is the EmDash taxonomy name for global attributes, null for custom ones" },
 		{ slug: "default_attributes", label: "Default variation attributes", type: "json", source: "default_attributes" },
-		{ slug: "upsells", label: "Upsells", type: "reference", options: { collection: PRODUCTS, allowMultiple: true }, source: "upsell_ids, resolved to EmDash entry ids" },
-		{ slug: "cross_sells", label: "Cross-sells", type: "reference", options: { collection: PRODUCTS, allowMultiple: true }, source: "cross_sell_ids" },
-		{ slug: "grouped_products", label: "Grouped products", type: "reference", options: { collection: PRODUCTS, allowMultiple: true }, source: "grouped_products (grouped products)" },
+		{ slug: "product_links", label: "Related products", type: "json", source: "upsells, cross_sells and grouped_products, each an ordered array of EmDash product IDs" },
 		...bookkeepingFields(),
 	],
 };
@@ -157,6 +155,7 @@ export const variationsCollection: CollectionDef = {
 		{ slug: "title", label: "Name", type: "string", required: true, source: "name, WooCommerce builds it from the parent name and the attribute values" },
 		{ slug: "product", label: "Parent product", type: "reference", required: true, indexed: true, options: { collection: PRODUCTS }, source: "parent_id, resolved to the EmDash product entry" },
 		{ slug: "content", label: "Description", type: "portableText", source: "description" },
+		{ slug: "stock_managed_by_parent", label: "Stock managed by parent", type: "boolean", defaultValue: false, source: "manage_stock equals parent" },
 		...commerceFields(),
 		{ slug: "attributes", label: "Attribute values", type: "json", source: "attributes, array of { name, taxonomy, option }" },
 		{ slug: "menu_order", label: "Sort order", type: "integer", defaultValue: 0, indexed: true, source: "menu_order" },
