@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Breaking
+
+- The `products` fields `upsells`, `cross_sells` and `grouped_products` (references) are replaced by one json field, `product_links`, holding `{ upsells, cross_sells, grouped_products }` as ordered arrays of EmDash product entry ids. Sites set up with 0.1.0 must run `schema apply` again to add the new field and then re-run `import` to fill it. `schema apply` never deletes fields, so the three old fields stay in place with the values from the last 0.1.0 import and are no longer updated. Delete them in the EmDash admin, or move any theme code that reads them over to `product_links`.
+
+### Changes
+
+- Remote WooCommerce and EmDash URLs must use HTTPS (plain HTTP is accepted on loopback only), and requests carrying credentials never follow redirects.
+- Images are downloaded only from the WooCommerce site's origin plus any origin passed with the new repeatable `--media-origin` flag, with a 20 MiB cap and a 30 s timeout. An image that fails is logged and skipped, and the entry imports without it.
+- Empty WooCommerce values now clear the matching EmDash field on re-runs (prices, SKU, featured image, gallery and the like).
+- Variations whose stock is managed by the parent product store that in the new `stock_managed_by_parent` field (added by `schema apply`).
+- `--skip-media` re-runs keep the images already on the entry instead of dropping them.
+- Publish and unpublish failures are reported as errors instead of being ignored.
 - Retry 429 and 5xx responses from EmDash with backoff; the summary reports the retry count.
 - Serialize term creation per term and reload on slug conflicts (categories sharing a slug across languages).
 - README: findings from the Cloudflare Workers free-plan test.

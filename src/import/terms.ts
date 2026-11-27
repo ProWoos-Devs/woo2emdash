@@ -11,7 +11,7 @@ interface TermRef {
 
 // Allocate from the entire source taxonomy, including terms outside a limited run.
 // Reserve natural slugs first so a generated suffix cannot steal another term's slug.
-function assignSlugs(terms: WooTerm[], existing: Map<string, { label: string }>): Map<number, string> {
+export function assignSlugs(terms: WooTerm[], existing: Map<string, { label: string }>): Map<number, string> {
 	const groups = new Map<string, WooTerm[]>();
 	for (const term of terms.sort((a, b) => a.id - b.id)) {
 		const slug = termSlug(term);
@@ -22,8 +22,11 @@ function assignSlugs(terms: WooTerm[], existing: Map<string, { label: string }>)
 	const reserved = new Set(groups.keys());
 	const result = new Map<number, string>();
 	for (const [base, group] of groups) {
-		const label = existing.get(base)?.label;
-		const owner = group.find((term) => term.name === label);
+		// The plain slug goes to the term already holding it in EmDash (matched by
+		// name). When EmDash has no term with that slug, the oldest source term
+		// takes it. When EmDash holds it under another name, every term is suffixed.
+		const held = existing.get(base);
+		const owner = held ? group.find((term) => term.name === held.label) : group[0];
 		if (owner) result.set(owner.id, base);
 		for (const term of group) {
 			if (term === owner) continue;

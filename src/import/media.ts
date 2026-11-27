@@ -1,4 +1,5 @@
 import type { EmDashClient } from "../emdash/client.ts";
+import { log } from "../log.ts";
 import type { WooImage } from "../woo/types.ts";
 
 /** Value stored in an EmDash image field (the `MediaValue` shape from the emdash package). */
@@ -56,18 +57,24 @@ async function downloadImage(src: string, origins: ReadonlySet<string>) {
 	}
 }
 
-/** Downloads run sequentially and completed uploads are shared between entries. */
+/**
+ * Completed uploads are shared between entries. A failed image is logged and
+ * skipped, so the entry still imports without it. In a dry run nothing is
+ * downloaded or uploaded; only the origin check runs.
+ */
 export class MediaImporter {
-	private readonly cache = new Map<string, MediaValue>();
+	private readonly cache = new Map<string, MediaValue | null>();
 	private readonly client: EmDashClient;
 	private readonly origins: ReadonlySet<string>;
+	private readonly dryRun: boolean;
 	uploaded = 0;
 	reused = 0;
 	failed = 0;
 
-	constructor(client: EmDashClient, origins: ReadonlySet<string>) {
+	constructor(client: EmDashClient, origins: ReadonlySet<string>, dryRun = false) {
 		this.client = client;
 		this.origins = origins;
+		this.dryRun = dryRun;
 	}
 
 	fromUrl(src: string, alt: string): Promise<MediaValue | undefined> {
@@ -75,10 +82,15 @@ export class MediaImporter {
 	}
 
 	async image(img: WooImage | undefined): Promise<MediaValue | undefined> {
-		if (!img) return undefined;
+		if (!img?.src) return undefined;
 		let value = this.cache.get(img.src);
-		if (!value) {
+		if (value === undefined) {
 			try {
+				if (this.dryRun) {
+					const url = new URL(img.src);
+					if (!this.origins.has(url.origin)) throw new Error(`Unapproved media origin ${url.origin}. Configure a trusted CDN with --media-origin.`);
+					return { id: "dry-run", src: img.src, ...(img.alt ? { alt: img.alt } : {}) };
+				}
 				const { bytes, contentType, url } = await downloadImage(img.src, this.origins);
 				const filename = decodeURIComponent(url.pathname.split("/").pop() || `image-${img.id}`);
 				const item = await this.client.uploadMedia(bytes, filename, contentType);
@@ -90,9 +102,12 @@ export class MediaImporter {
 				this.cache.set(img.src, value);
 			} catch (error) {
 				this.failed += 1;
-				throw error;
+				log.warn(`image ${img.src}: ${error instanceof Error ? error.message : String(error)}`);
+				value = null;
+				if (!this.dryRun) this.cache.set(img.src, value);
 			}
 		}
+		if (!value) return undefined;
 		return img.alt ? { ...value, alt: img.alt } : value;
 	}
 }

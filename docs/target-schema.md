@@ -62,9 +62,7 @@ Routable, with drafts, revisions, search and SEO. One entry per WooCommerce prod
 | rating_count | integer | rating_count |
 | attributes | json | attributes, array of { name, taxonomy, visible, variation, options[] }, taxonomy is the EmDash taxonomy name for global attributes and null for custom ones |
 | default_attributes | json | default_attributes |
-| upsells | reference to products, multiple | upsell_ids |
-| cross_sells | reference to products, multiple | cross_sell_ids |
-| grouped_products | reference to products, multiple | grouped_products |
+| product_links | json | { upsells, cross_sells, grouped_products }, each an ordered array of EmDash product entry ids resolved from upsell_ids, cross_sell_ids and grouped_products. Replaces the three reference fields of 0.1.0 |
 | woo_id | integer, required, unique, indexed | id |
 | woo_permalink | url | permalink |
 | woo_modified | datetime, indexed | date_modified_gmt |
@@ -78,6 +76,7 @@ Not routable, drafts and revisions only. One entry per WooCommerce variation.
 | title | string, required | name |
 | product | reference to products, required, indexed | parent_id |
 | content | portableText | description |
+| stock_managed_by_parent | boolean, default false | true when manage_stock is "parent"; manage_stock itself is then stored as false |
 | sku, gtin, featured_image, regular_price, sale_price, price, currency, sale_from, sale_to | as in products | same fields, featured_image from image |
 | stock_status, manage_stock, stock_quantity, backorders, low_stock_amount | as in products | same fields |
 | weight, length, width, height, weight_unit, dimension_unit, shipping_class | as in products | same fields |

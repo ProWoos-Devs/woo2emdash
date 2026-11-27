@@ -68,7 +68,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const woo = new WooClient(wooCfg);
 	const emdash = new EmDashClient(emdashCfg);
 	const mediaOrigins = new Set([new URL(wooCfg.url).origin, ...cli.flags.mediaOrigins]);
-	const media = cli.flags.skipMedia ? undefined : new MediaImporter(emdash, mediaOrigins);
+	const media = cli.flags.skipMedia ? undefined : new MediaImporter(emdash, mediaOrigins, dryRun);
 	const locale = cli.flags.locale;
 	const writer = new EntryWriter(emdash, dryRun, locale);
 	const terms = new TermSync(woo, emdash, dryRun, locale);
