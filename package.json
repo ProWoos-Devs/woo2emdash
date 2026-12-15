@@ -1,6 +1,6 @@
 {
   "name": "woo2emdash",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Migrate a WooCommerce catalog into EmDash CMS collections",
   "license": "MIT",
   "type": "module",
