@@ -29,6 +29,7 @@ export interface Cli {
 		skipVariations: boolean;
 		publishPendingDrafts: boolean;
 		includeBuyerData: boolean;
+		unpublishRemoved: boolean;
 	};
 	woo: () => WooConfig;
 	emdash: () => EmDashConfig;
@@ -53,6 +54,7 @@ const OPTIONS = {
 	"skip-variations": { type: "boolean", default: false },
 	"publish-pending-drafts": { type: "boolean", default: false },
 	"include-buyer-data": { type: "boolean", default: false },
+	"unpublish-removed": { type: "boolean", default: false },
 	help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -121,6 +123,7 @@ export function parseCli(argv: string[]): Cli {
 			skipVariations: values["skip-variations"],
 			publishPendingDrafts: values["publish-pending-drafts"],
 			includeBuyerData: values["include-buyer-data"],
+			unpublishRemoved: values["unpublish-removed"],
 		},
 		woo,
 		emdash,
@@ -155,6 +158,7 @@ Options
   --skip-media             Do not download or upload images
   --skip-variations        Import products only
   --include-buyer-data     import: also copy download file locations and purchase notes (left out by default, published content is public)
+  --unpublish-removed      import: move published entries that are no longer in WooCommerce to draft (full-catalog runs only; reported either way)
   --publish-pending-drafts import: also update published entries that hold unpublished edits, and publish those edits with the update
   --json                   Machine-readable output
   -h, --help               This text

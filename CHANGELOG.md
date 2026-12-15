@@ -11,6 +11,7 @@
 
 ### Fixes
 
+- A tag, category, brand or attribute value removed in WooCommerce is now removed from the entry. Before, the last term of a taxonomy stayed assigned.
 - An image that fails to download no longer removes the image already in EmDash. On an existing entry the featured image, the whole gallery, or the description is left as it was when one of its images fails, and the entry is listed in the summary. Images are only removed when WooCommerce no longer lists them.
 
 - Re-runs now publish changed variations. EmDash keeps a save on a published entry as a draft, and variations were never published again after their first import, so their live price and stock stayed at the first imported values.
@@ -19,6 +20,9 @@
 
 - `schema apply` creates the `product_variations.product` reference with the target collection EmDash 1.x asks for, and no longer requests an index on it (reference fields have no column to index).
 - The parent product of a variation is written through the `references` key of the content API.
+- A run over the whole catalog (no `--limit`, no `--since`, and `--lang` only together with `--locale`) lists published entries whose product or variation is no longer in WooCommerce. The new `--unpublish-removed` flag moves them to draft. Entries made by hand in EmDash and entries from another store are never touched.
+- Upsells, cross-sells and grouped products that point at a product with no EmDash entry are listed per product. The links that resolve are still written.
+- A variation listing that fails no longer stops the whole import.
 - Every save and publish carries the entry's revision token. An entry edited in EmDash while the import runs is reported and left as it is.
 - An entry whose WooCommerce data did not change is no longer published again on every run. The summary counts republished, unchanged and skipped entries.
 - Cross references to products that already exist are written with the product itself. The second pass only handles links to products created in the same run.

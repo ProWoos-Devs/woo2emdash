@@ -1,9 +1,10 @@
 import type { Cli } from "../config.ts";
-import { EmDashClient } from "../emdash/client.ts";
+import { EmDashClient, type EntryItem } from "../emdash/client.ts";
 import { entrySlug, gmtDate, productData, productLanguage, variationData, type StoreUnits } from "../import/convert.ts";
 import { EntryWriter, PendingDraftError } from "../import/entries.ts";
 import { hasImageBlock, relinkImages } from "../import/images.ts";
 import { holdBackFailedMedia, MediaImporter, type MediaValue } from "../import/media.ts";
+import { removedFromStore } from "../import/reconcile.ts";
 import { TermSync } from "../import/terms.ts";
 import { log } from "../log.ts";
 import { PRODUCTS, VARIATIONS } from "../schema/catalog.ts";
@@ -104,6 +105,11 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const errors: string[] = [];
 	let conflicts = 0;
 	let mediaIncomplete = 0;
+	// What the store holds right now, for spotting entries whose source is gone.
+	const seenProducts = new Set<number>();
+	const seenVariations = new Set<number>();
+	const storeOrigins = new Set<string>();
+	let variationsComplete = !cli.flags.skipVariations;
 	const convertOptions = { buyerData: cli.flags.includeBuyerData };
 
 	log.step(`${dryRun ? "Dry run: " : ""}importing ${wooCfg.url} into ${emdashCfg.url}${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
@@ -133,6 +139,12 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		if (cli.flags.lang && productLanguage(p) !== cli.flags.lang.toLowerCase()) continue;
 		if (cli.flags.limit !== undefined && seen >= cli.flags.limit) break;
 		seen += 1;
+		seenProducts.add(p.id);
+		try {
+			storeOrigins.add(new URL(p.permalink).origin);
+		} catch {
+			/* no usable permalink */
+		}
 		const currentVisibility = p.post_status;
 		const publish = p.status === "publish" && !p.post_password && currentVisibility !== "private" && currentVisibility !== "draft";
 		try {
@@ -201,6 +213,9 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				conflicts += 1;
 				// Its variations are separate entries and still follow WooCommerce.
 				pending.push({ product: p, entryId: e.entryId, publish, linksDeferred: false });
+			} else {
+				// Its variations are not read in this run, so they cannot be told from removed ones.
+				variationsComplete = false;
 			}
 			const msg = `product ${p.id} ${p.name}: ${e instanceof Error ? e.message : String(e)}`;
 			errors.push(msg);
@@ -213,7 +228,19 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		log.step("Variations");
 		for (const { product, entryId, publish } of pending) {
 			if (product.variations.length === 0) continue;
-			for await (const v of woo.all<WooVariation>(`products/${product.id}/variations`, { status: "any" })) {
+			let listed: WooVariation[];
+			try {
+				listed = [];
+				for await (const v of woo.all<WooVariation>(`products/${product.id}/variations`, { status: "any" })) listed.push(v);
+			} catch (e) {
+				variationsComplete = false;
+				const msg = `variations of ${product.id} ${product.name}: ${e instanceof Error ? e.message : String(e)}`;
+				errors.push(msg);
+				log.error(msg);
+				continue;
+			}
+			for (const v of listed) {
+				seenVariations.add(v.id);
 				try {
 					const existing = await writer.find(VARIATIONS, v.id);
 					const featured = media ? await media.image(v.image ?? undefined) : existing?.data.featured_image as MediaValue | undefined;
@@ -278,11 +305,54 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		}
 	}
 
+	// Entries whose product or variation is gone from WooCommerce. Only a run that
+	// read the whole catalog can tell: a filtered or failed listing proves nothing.
+	let removedPublished = 0;
+	let unpublished = 0;
+	const fullCatalog = cli.flags.limit === undefined && !cli.flags.since && (!cli.flags.lang || Boolean(locale));
+	if (fullCatalog) {
+		log.step("Removed in WooCommerce");
+		const scopes: Array<[string, Set<number>]> = [[PRODUCTS, seenProducts]];
+		if (variationsComplete) scopes.push([VARIATIONS, seenVariations]);
+		else log.info("variations not checked, their listing was skipped or incomplete in this run");
+		for (const [collection, seenIds] of scopes) {
+			const entries: EntryItem[] = [];
+			for await (const entry of emdash.allEntries(collection, locale)) entries.push(entry);
+			for (const entry of removedFromStore(entries, seenIds, storeOrigins)) {
+				if (entry.status !== "published") continue;
+				removedPublished += 1;
+				const label = `${collection} entry "${entry.slug}" (WooCommerce ID ${String(entry.data.woo_id)})`;
+				if (!cli.flags.unpublishRemoved) {
+					log.warn(`${label} is published but no longer in WooCommerce`);
+				} else if (dryRun) {
+					log.info(`would move ${label} to draft`);
+				} else {
+					try {
+						const { rev } = await emdash.getEntry(collection, entry.id);
+						await emdash.unpublishEntry(collection, entry.id, rev);
+						unpublished += 1;
+						log.info(`moved ${label} to draft, it is no longer in WooCommerce`);
+					} catch (e) {
+						const msg = `${label}: ${e instanceof Error ? e.message : String(e)}`;
+						errors.push(msg);
+						log.error(msg);
+					}
+				}
+			}
+		}
+	} else if (cli.flags.unpublishRemoved) {
+		log.warn("--unpublish-removed needs a run over the whole catalog. Nothing was checked because of --limit, --since, or --lang without --locale.");
+	}
+
 	log.step("Summary");
 	log.ok(
 		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references written in a second pass${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
 	);
 	if (incompleteLinks > 0) log.warn(`${incompleteLinks} products link to products that are not in EmDash (not imported in this run, filtered out, or deleted in WooCommerce). Those links were left out, see the warnings above.`);
+	if (removedPublished > 0) {
+		if (cli.flags.unpublishRemoved) log.ok(`${dryRun ? "Would move" : "Moved"} ${dryRun ? removedPublished : unpublished} entries that are no longer in WooCommerce to draft.`);
+		else log.warn(`${removedPublished} published entries are no longer in WooCommerce, see the warnings above. Re-run with --unpublish-removed to move them to draft.`);
+	}
 	if (!dryRun) log.ok(`Existing entries: ${writer.republished} republished, ${writer.unchanged} unchanged, ${conflicts} left untouched because of unpublished edits.`);
 	if (media && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.${mediaIncomplete > 0 ? ` ${mediaIncomplete} entries are missing images until a re-run succeeds.` : ""}`);
 	if (emdash.retries > 0) log.warn(`${emdash.retries} requests had to be retried (EmDash answered 429/5xx). On Cloudflare's free Workers plan that is the 10 ms CPU limit; the paid plan allows 30 s.`);
