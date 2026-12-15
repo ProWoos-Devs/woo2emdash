@@ -41,11 +41,17 @@ async function storeUnits(woo: WooClient): Promise<StoreUnits> {
 	};
 }
 
-async function termAssignments(p: WooProduct, terms: TermSync): Promise<Record<string, string[]>> {
+/**
+ * EmDash replaces only the taxonomies named in a save, so every taxonomy the
+ * importer manages is always named: an empty list is what removes the last
+ * tag, category or attribute value on a re-run. A taxonomy WooCommerce did not
+ * report at all (brands on older stores) is left out and stays as it is.
+ */
+export async function termAssignments(p: WooProduct, terms: TermSync): Promise<Record<string, string[]>> {
 	const out: Record<string, string[]> = {};
+	for (const taxonomy of terms.attributeTaxonomies.values()) out[taxonomy] = [];
 	const add = async (taxonomy: string, slugs: Promise<string | undefined>[]) => {
-		const list = (await Promise.all(slugs)).filter((s): s is string => Boolean(s));
-		if (list.length > 0) out[taxonomy] = list;
+		out[taxonomy] = (await Promise.all(slugs)).filter((s): s is string => Boolean(s));
 	};
 	await add("product_category", p.categories.map((c) => terms.ensureById("product_category", c.id)));
 	await add("product_tag", p.tags.map((t) => terms.ensureById("product_tag", t.id)));
@@ -59,8 +65,10 @@ async function termAssignments(p: WooProduct, terms: TermSync): Promise<Record<s
 	return out;
 }
 
-async function variationTerms(v: WooVariation, terms: TermSync): Promise<Record<string, string[]>> {
+/** Same rule for variations: an attribute set to "any" or removed clears its taxonomy. */
+export async function variationTerms(v: WooVariation, terms: TermSync): Promise<Record<string, string[]>> {
 	const out: Record<string, string[]> = {};
+	for (const taxonomy of terms.attributeTaxonomies.values()) out[taxonomy] = [];
 	for (const a of v.attributes) {
 		if (a.id === 0 || !a.slug || !a.option) continue;
 		const taxonomy = terms.attributeTaxonomy(a.slug);
