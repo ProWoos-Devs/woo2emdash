@@ -1,7 +1,9 @@
 import type { Cli } from "../config.ts";
 import { EmDashClient } from "../emdash/client.ts";
 import { log } from "../log.ts";
+import { collectionProblems, taxonomyProblems } from "../schema/check.ts";
 import {
+	attributeNameCollisions,
 	attributeTaxonomy,
 	catalogCollections,
 	catalogTaxonomies,
@@ -40,7 +42,7 @@ function fieldBody(f: FieldDef, sortOrder: number): Record<string, unknown> {
 	return body;
 }
 
-async function applyCollection(client: EmDashClient, def: CollectionDef, existing: Set<string>, dryRun: boolean) {
+async function applyCollection(client: EmDashClient, def: CollectionDef, existing: Set<string>, dryRun: boolean, mismatches: string[]) {
 	let created = 0;
 	if (!existing.has(def.slug)) {
 		log.info(`${dryRun ? "would create" : "creating"} collection ${def.slug}`);
@@ -61,8 +63,12 @@ async function applyCollection(client: EmDashClient, def: CollectionDef, existin
 	}
 	const have = new Set<string>();
 	if (!dryRun || existing.has(def.slug)) {
-		const current = await client.fields(def.slug).catch(() => []);
+		// A failed read must stop here: treating it as "no fields yet" would try to create all of them again.
+		const current = await client.fields(def.slug);
 		for (const f of current) have.add(f.slug);
+		for (const problem of collectionProblems(def, current)) {
+			if (!problem.endsWith("is missing")) mismatches.push(problem);
+		}
 	}
 	let i = 0;
 	for (const f of def.fields) {
@@ -97,16 +103,22 @@ export async function schemaApply(cli: Cli): Promise<void> {
 	log.step(`${dryRun ? "Checking" : "Applying"} catalog schema on ${emdashCfg.url}`);
 
 	const existingCollections = new Set((await client.collections()).map((c) => c.slug));
-	const existingTaxonomies = new Set((await client.taxonomies()).map((t) => t.name));
+	const remoteTaxonomies = await client.taxonomies();
+	const existingTaxonomies = new Set(remoteTaxonomies.map((t) => t.name));
 
 	let fields = 0;
-	for (const def of catalogCollections) fields += await applyCollection(client, def, existingCollections, dryRun);
+	const mismatches: string[] = [];
+	for (const def of catalogCollections) fields += await applyCollection(client, def, existingCollections, dryRun, mismatches);
 
 	const taxonomies: TaxonomyDef[] = [...catalogTaxonomies];
 	let wooConnected = false;
 	try {
 		const woo = new WooClient(cli.woo());
-		for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) taxonomies.push(attributeTaxonomy(a));
+		const attributes: WooGlobalAttribute[] = [];
+		for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) attributes.push(a);
+		const collisions = attributeNameCollisions(attributes.map((a) => a.slug));
+		if (collisions.length > 0) throw new Error(collisions.join(" "));
+		for (const a of attributes) taxonomies.push(attributeTaxonomy(a));
 		wooConnected = true;
 	} catch (e) {
 		if (e instanceof Error && /connection missing/.test(e.message)) {
@@ -117,8 +129,34 @@ export async function schemaApply(cli: Cli): Promise<void> {
 	}
 	let created = 0;
 	for (const t of taxonomies) created += await applyTaxonomy(client, t, existingTaxonomies, dryRun);
+	mismatches.push(...taxonomyProblems(taxonomies.filter((t) => existingTaxonomies.has(t.name)), remoteTaxonomies));
 
 	log.ok(
 		`${dryRun ? "Would add" : "Added"} ${fields} fields and ${created} taxonomies${wooConnected ? "" : " (static set only)"}. Collections present: ${catalogCollections.map((c) => c.slug).join(", ")}.`,
 	);
+	if (mismatches.length > 0) {
+		for (const m of mismatches) log.error(m);
+		throw new Error(`${mismatches.length} parts of the existing schema differ from what the importer writes. schema apply only adds what is missing, so change or delete them in the EmDash admin and run it again.`);
+	}
+}
+
+/**
+ * Everything the import needs from the target, checked before anything is
+ * uploaded: both collections with every field the importer writes, and the
+ * taxonomies for this store. Returns what is wrong, empty when ready.
+ */
+export async function targetProblems(client: EmDashClient, woo: WooClient): Promise<string[]> {
+	const problems: string[] = [];
+	const collections = new Set((await client.collections()).map((c) => c.slug));
+	for (const def of catalogCollections) {
+		if (!collections.has(def.slug)) problems.push(`collection ${def.slug} is missing`);
+		else problems.push(...collectionProblems(def, await client.fields(def.slug)));
+	}
+	const taxonomies: TaxonomyDef[] = [...catalogTaxonomies];
+	const attributes: WooGlobalAttribute[] = [];
+	for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) attributes.push(a);
+	problems.push(...attributeNameCollisions(attributes.map((a) => a.slug)));
+	for (const a of attributes) taxonomies.push(attributeTaxonomy(a));
+	problems.push(...taxonomyProblems(taxonomies, await client.taxonomies()));
+	return problems;
 }

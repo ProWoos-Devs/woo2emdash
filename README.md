@@ -39,6 +39,8 @@ An image that cannot be downloaded never removes one that is already in EmDash. 
 
 The location of downloadable files and the purchase note are buyer-only in WooCommerce, and published EmDash content is public, so they are not copied. Downloadable products keep the id and name of each file. Add `--include-buyer-data` if the EmDash side keeps them private.
 
+A product or variation deleted in WooCommerce keeps its EmDash entry. A run over the whole catalog lists the published ones, and `--unpublish-removed` moves them to draft. Runs narrowed with `--limit` or `--since`, or with `--lang` and no `--locale`, do not check, because they cannot tell a removed product from one they did not read.
+
 After the import, `redirects` writes a 301 map from every published product's old WooCommerce URL to its EmDash URL, in the EmDash seed `redirects` format. Pass `--pattern /shop/{slug}` if your product pages do not live under the collection's URL pattern, and `--out redirects.json` to write a file.
 
 ```sh

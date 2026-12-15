@@ -182,7 +182,8 @@ export class EntryWriter {
 		const body: Record<string, unknown> = { data: changedFields(opts.data, current.data), skipRevision: true };
 		if (detail.rev) body._rev = detail.rev;
 		if (this.locale) body.locale = this.locale;
-		if (existing.slug !== opts.slug && !existing.slug.startsWith(`${opts.slug}-`)) body.slug = opts.slug;
+		// The only suffix the importer adds itself is the WooCommerce ID, on a slug collision at creation.
+		if (existing.slug !== opts.slug && existing.slug !== `${opts.slug}-${opts.wooId}`) body.slug = opts.slug;
 		if (opts.taxonomies) body.taxonomies = opts.taxonomies;
 		if (opts.references) body.references = opts.references;
 		try {

@@ -29,6 +29,7 @@ export interface Cli {
 		skipVariations: boolean;
 		publishPendingDrafts: boolean;
 		includeBuyerData: boolean;
+		unpublishRemoved: boolean;
 	};
 	woo: () => WooConfig;
 	emdash: () => EmDashConfig;
@@ -53,6 +54,7 @@ const OPTIONS = {
 	"skip-variations": { type: "boolean", default: false },
 	"publish-pending-drafts": { type: "boolean", default: false },
 	"include-buyer-data": { type: "boolean", default: false },
+	"unpublish-removed": { type: "boolean", default: false },
 	help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -68,6 +70,15 @@ export function serviceUrl(input: string): URL {
 		throw new Error("Service URLs must not contain credentials, a query, or a fragment.");
 	}
 	return url;
+}
+
+/** An ISO 8601 date that exists: JavaScript alone reads 2026-02-31 as March 3. */
+export function isRealDate(input: string): boolean {
+	const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(input);
+	if (!m || Number.isNaN(new Date(input).getTime())) return false;
+	const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+	const check = new Date(Date.UTC(y, mo - 1, d));
+	return check.getUTCFullYear() === y && check.getUTCMonth() === mo - 1 && check.getUTCDate() === d;
 }
 
 export function parseCli(argv: string[]): Cli {
@@ -91,13 +102,13 @@ export function parseCli(argv: string[]): Cli {
 		token: values["emdash-token"] ?? env.EMDASH_TOKEN,
 	});
 
-	if (values.since !== undefined && Number.isNaN(new Date(values.since).getTime())) {
+	if (values.since !== undefined && !isRealDate(values.since)) {
 		throw new Error("--since must be an ISO 8601 date, e.g. 2026-09-01 or 2026-09-01T00:00:00Z.");
 	}
 	const limitRaw = values.limit;
-	const limit = limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10);
-	if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-		throw new Error("--limit must be a positive integer.");
+	const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+	if (limitRaw !== undefined && (!/^[1-9]\d*$/.test(limitRaw) || !Number.isSafeInteger(limit))) {
+		throw new Error("--limit must be a positive whole number.");
 	}
 
 	return {
@@ -121,6 +132,7 @@ export function parseCli(argv: string[]): Cli {
 			skipVariations: values["skip-variations"],
 			publishPendingDrafts: values["publish-pending-drafts"],
 			includeBuyerData: values["include-buyer-data"],
+			unpublishRemoved: values["unpublish-removed"],
 		},
 		woo,
 		emdash,
@@ -155,6 +167,7 @@ Options
   --skip-media             Do not download or upload images
   --skip-variations        Import products only
   --include-buyer-data     import: also copy download file locations and purchase notes (left out by default, published content is public)
+  --unpublish-removed      import: move published entries that are no longer in WooCommerce to draft (full-catalog runs only; reported either way)
   --publish-pending-drafts import: also update published entries that hold unpublished edits, and publish those edits with the update
   --json                   Machine-readable output
   -h, --help               This text

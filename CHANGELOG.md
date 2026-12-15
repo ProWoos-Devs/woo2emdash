@@ -11,6 +11,13 @@
 
 ### Fixes
 
+- A WooCommerce term is no longer attached to an unrelated EmDash term that happens to hold its suffixed slug (`red-12`). A slug EmDash already holds is reused only by the term of the same name, for the plain slug and every suffix.
+- Two WooCommerce attributes whose names become the same EmDash taxonomy (`pa_plug-type` and `pa_plug_type`) stop `schema apply` and `import` with both named. Before, their terms were mixed in one taxonomy.
+- A slug shortened in WooCommerce (`shirt-blue` to `shirt`) is now updated. Only the suffix the importer adds itself on a collision, the WooCommerce ID, is left alone.
+- `--limit` rejects values such as `1x` and `2.5`, and `--since` rejects dates that do not exist such as 2026-02-31.
+- A dry run counts the terms it would create. It reported 0.
+- `analyze --lang fr --limit 1` counts the first product of that language. It counted nothing when the store listed other languages first. The total is labeled as the whole store's.
+- A tag, category, brand or attribute value removed in WooCommerce is now removed from the entry. Before, the last term of a taxonomy stayed assigned.
 - An image that fails to download no longer removes the image already in EmDash. On an existing entry the featured image, the whole gallery, or the description is left as it was when one of its images fails, and the entry is listed in the summary. Images are only removed when WooCommerce no longer lists them.
 
 - Re-runs now publish changed variations. EmDash keeps a save on a published entry as a draft, and variations were never published again after their first import, so their live price and stock stayed at the first imported values.
@@ -19,6 +26,12 @@
 
 - `schema apply` creates the `product_variations.product` reference with the target collection EmDash 1.x asks for, and no longer requests an index on it (reference fields have no column to index).
 - The parent product of a variation is written through the `references` key of the content API.
+- A run over the whole catalog (no `--limit`, no `--since`, and `--lang` only together with `--locale`) lists published entries whose product or variation is no longer in WooCommerce. The new `--unpublish-removed` flag moves them to draft. Entries made by hand in EmDash and entries from another store are never touched.
+- Upsells, cross-sells and grouped products that point at a product with no EmDash entry are listed per product. The links that resolve are still written.
+- A variation listing that fails no longer stops the whole import.
+- `import` checks the target before writing anything: every field the importer writes must exist with the right type, `woo_id` must be unique and indexed, and the taxonomies for the store must exist and be attached to their collections. A site set up by an older version is stopped with the list of what is missing, and `schema apply` adds it.
+- `schema apply` stops when it cannot read a collection's fields, and reports existing fields and taxonomies that differ from the catalog, which it cannot change.
+- A lookup by WooCommerce ID that matches two entries stops with both slugs named. Before, the first match was updated.
 - Every save and publish carries the entry's revision token. An entry edited in EmDash while the import runs is reported and left as it is.
 - An entry whose WooCommerce data did not change is no longer published again on every run. The summary counts republished, unchanged and skipped entries.
 - Cross references to products that already exist are written with the product itself. The second pass only handles links to products created in the same run.
