@@ -5,11 +5,19 @@
 ### Breaking
 
 - Requires EmDash 1.8 or later. EmDash 1.x stores reference fields as relations, and 0.2.0 fails there on `schema apply` and on every variation.
+- `import` leaves a published entry untouched, reports it and exits with an error when that entry holds edits saved in EmDash and not yet published. Earlier versions published those edits together with the WooCommerce data. Publish or discard the edits in the EmDash admin, or pass the new `--publish-pending-drafts` flag to publish them with the update. The flag is also how to finish an import that was interrupted between saving an entry and publishing it.
+
+### Fixes
+
+- Re-runs now publish changed variations. EmDash keeps a save on a published entry as a draft, and variations were never published again after their first import, so their live price and stock stayed at the first imported values.
 
 ### Changes
 
 - `schema apply` creates the `product_variations.product` reference with the target collection EmDash 1.x asks for, and no longer requests an index on it (reference fields have no column to index).
 - The parent product of a variation is written through the `references` key of the content API.
+- Every save and publish carries the entry's revision token. An entry edited in EmDash while the import runs is reported and left as it is.
+- An entry whose WooCommerce data did not change is no longer published again on every run. The summary counts republished, unchanged and skipped entries.
+- Cross references to products that already exist are written with the product itself. The second pass only handles links to products created in the same run.
 - A clearer error when a new local EmDash site refuses the dev bypass because its setup wizard has not been completed.
 
 ## 0.2.0 (2026-11-27)

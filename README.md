@@ -33,6 +33,8 @@ npx woo2emdash import --lang en        # the real thing, safe to re-run
 
 Re-running `import` updates entries in place. For large stores, `--since 2026-09-01` limits a re-run to products WooCommerce modified after that date. Every entry is matched by its WooCommerce ID, images are deduplicated by EmDash, and terms are reused by slug. Published products stay published, everything else is a draft.
 
+A re-run never publishes edits that someone saved in EmDash without publishing. Such an entry is left untouched and listed in the summary, and the command exits with an error. Publish or discard the edits in the EmDash admin and run again, or add `--publish-pending-drafts` to publish them together with the update.
+
 After the import, `redirects` writes a 301 map from every published product's old WooCommerce URL to its EmDash URL, in the EmDash seed `redirects` format. Pass `--pattern /shop/{slug}` if your product pages do not live under the collection's URL pattern, and `--out redirects.json` to write a file.
 
 ```sh
