@@ -3,7 +3,8 @@ import type { WooConfig } from "../config.ts";
 /**
  * Filled in by `all()` when a listing was read to its end. `complete` is true
  * only when WooCommerce proved it: both pagination headers on every page, every
- * page read, no id twice, and as many ids as the announced total. Anything that
+ * page read, the same totals on every page, no id twice, and as many ids as
+ * the announced total. Anything that
  * acts on what is MISSING from a listing must check it first.
  */
 export interface ListingCheck {
@@ -56,6 +57,7 @@ export class WooClient {
 		let yielded = 0;
 		let read = 0;
 		let problem: string | undefined;
+		let first: { total: number; totalPages: number } | undefined;
 		if (check) {
 			check.complete = false;
 			check.reason = "the listing was not read to its end";
@@ -63,6 +65,10 @@ export class WooClient {
 		for (;;) {
 			const { data, totalPages, total, hasTotalPages, hasTotal } = await this.get<T[]>(path, { ...params, per_page: perPage, page });
 			if (!hasTotalPages || !hasTotal) problem ??= "WooCommerce sent no pagination headers";
+			// The counts of the first page are the reference. If they move, products were added or removed
+			// while the pages were being read, and the pages no longer add up to one consistent listing.
+			else if (!first) first = { total, totalPages };
+			else if (first.total !== total || first.totalPages !== totalPages) problem ??= `the catalog changed while it was being read (${first.total} items on ${first.totalPages} pages at the start, ${total} on ${totalPages} at page ${page})`;
 			for (const item of data) {
 				const id = (item as { id?: unknown } | null)?.id;
 				if (id !== undefined) {

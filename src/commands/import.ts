@@ -4,7 +4,7 @@ import { entrySlug, gmtDate, productData, productLanguage, variationData, type S
 import { EntryWriter, PendingDraftError } from "../import/entries.ts";
 import { hasImageBlock, relinkImages } from "../import/images.ts";
 import { holdBackFailedMedia, MediaImporter, type MediaValue } from "../import/media.ts";
-import { fromOtherStore, removedFromStore, storeOrigin } from "../import/reconcile.ts";
+import { entryStore, entryStoreName, removedFromStore, storeKey } from "../import/reconcile.ts";
 import { TermSync } from "../import/terms.ts";
 import { log } from "../log.ts";
 import { PRODUCTS, VARIATIONS } from "../schema/catalog.ts";
@@ -111,12 +111,15 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const seenVariations = new Set<number>();
 	const storeOrigins = new Set<string>();
 	let variationsComplete = !cli.flags.skipVariations;
-	let variationsIncompleteReason = cli.flags.skipVariations ? "--skip-variations" : "";
+	// Set when a variation listing came back unusable. Not set by --skip-variations, which is a choice and not a fault.
+	let variationsIncompleteReason = "";
 	const productListing: ListingCheck = { complete: false };
 	let storeChecked = false;
 	let descriptionsKept = 0;
-	const otherStore = (what: string, existingUrl: unknown) =>
-		new Error(`${what} is already in EmDash for another WooCommerce address (${storeOrigin(existingUrl)}), left untouched. WooCommerce IDs are only unique inside one store, so each store needs its own EmDash site. If this store moved to a new domain, re-run with --allow-other-store.`);
+	// Which WooCommerce installation this is: the configured address with its path, stored on every entry.
+	const store = storeKey(wooCfg.url);
+	const otherStore = (what: string, existing: EntryItem) =>
+		new Error(`${what} is already in EmDash for another WooCommerce store (${entryStoreName(existing)}), left untouched. WooCommerce IDs are only unique inside one store, so each store needs its own EmDash site. If this is the same store at a new address, re-run with --allow-other-store.`);
 	const convertOptions = { buyerData: cli.flags.includeBuyerData };
 
 	log.step(`${dryRun ? "Dry run: " : ""}importing ${wooCfg.url} into ${emdashCfg.url}${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
@@ -156,14 +159,13 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		// Before the first write: a target that already holds another store's catalog is not written to at all.
 		if (!storeChecked && !cli.flags.allowOtherStore) {
 			storeChecked = true;
-			const mine = storeOrigin(p.permalink);
 			const present: EntryItem[] = [];
 			for await (const entry of emdash.allEntries(PRODUCTS, locale)) {
-				if (typeof entry.data.woo_id === "number" && storeOrigin(entry.data.woo_permalink)) present.push(entry);
+				if (typeof entry.data.woo_id === "number" && entryStore(entry, store, p.permalink) !== "unknown") present.push(entry);
 				if (present.length >= 100) break;
 			}
-			if (mine && present.length > 0 && !present.some((entry) => storeOrigin(entry.data.woo_permalink) === mine)) {
-				log.error(`This EmDash site already holds a catalog imported from ${storeOrigin(present[0]!.data.woo_permalink)}, and this store is ${mine}. WooCommerce IDs are only unique inside one store, so a second store would overwrite the first. Use a separate EmDash site, or re-run with --allow-other-store if this is the same store on a new domain. Nothing was written.`);
+			if (present.length > 0 && !present.some((entry) => entryStore(entry, store, p.permalink) === "same")) {
+				log.error(`This EmDash site already holds a catalog imported from ${entryStoreName(present[0]!)}, and this store is ${store}. WooCommerce IDs are only unique inside one store, so a second store would overwrite the first. Use a separate EmDash site, or re-run with --allow-other-store if this is the same store at a new address. Nothing was written.`);
 				return false;
 			}
 		}
@@ -172,12 +174,13 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		try {
 			const [first, ...rest] = p.images;
 			const existing = await writer.find(PRODUCTS, p.id);
-			if (existing && !cli.flags.allowOtherStore && fromOtherStore(existing.data.woo_permalink, p.permalink)) throw otherStore(`WooCommerce ID ${p.id}`, existing.data.woo_permalink);
+			if (existing && !cli.flags.allowOtherStore && entryStore(existing, store, p.permalink) === "other") throw otherStore(`WooCommerce ID ${p.id}`, existing);
 			const featured = media ? await media.image(first) : existing?.data.featured_image as MediaValue | undefined;
 			const gallery: MediaValue[] = media
 				? (await Promise.all(rest.map((img) => media.image(img)))).filter((m): m is MediaValue => Boolean(m))
 				: ((existing?.data.gallery ?? []) as Array<{ image: MediaValue }>).map((item) => item.image);
 			const data = productData(p, units, terms.attributeTaxonomy, featured, gallery, convertOptions);
+			data.woo_store = store;
 			let failedImages = media ? p.images.filter((img) => media.hasFailed(img)).length : 0;
 			let contentFailed = false;
 			// Links to products that already exist go into this one write. The rest wait for the second pass.
@@ -277,9 +280,10 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				seenVariations.add(v.id);
 				try {
 					const existing = await writer.find(VARIATIONS, v.id);
-					if (existing && !cli.flags.allowOtherStore && fromOtherStore(existing.data.woo_permalink, v.permalink)) throw otherStore(`WooCommerce variation ID ${v.id}`, existing.data.woo_permalink);
+					if (existing && !cli.flags.allowOtherStore && entryStore(existing, store, v.permalink) === "other") throw otherStore(`WooCommerce variation ID ${v.id}`, existing);
 					const featured = media ? await media.image(v.image ?? undefined) : existing?.data.featured_image as MediaValue | undefined;
 					const data = variationData(v, product.name, units, terms.attributeTaxonomy, featured, convertOptions);
+					data.woo_store = store;
 					let failedImages = media?.hasFailed(v.image) ? 1 : 0;
 					let contentFailed = false;
 					if (Array.isArray(data.content) && data.content.length > 0 && media) {
@@ -362,12 +366,25 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	} else if (fullCatalog) {
 		log.step("Removed in WooCommerce");
 		const scopes: Array<[string, Set<number>]> = [[PRODUCTS, seenProducts]];
-		if (variationsComplete) scopes.push([VARIATIONS, seenVariations]);
-		else log.info(`variations not checked (${variationsIncompleteReason || "a product failed, so its variations were not read"})`);
+		if (variationsComplete) {
+			scopes.push([VARIATIONS, seenVariations]);
+		} else if (cli.flags.skipVariations) {
+			log.info("variations not checked (--skip-variations)");
+		} else {
+			// A product that failed is already in the error list. An unusable variation listing is not, and with
+			// --unpublish-removed the run must not look successful when part of what was asked for was skipped.
+			const msg = `Removed variations were not checked: ${variationsIncompleteReason || "a product failed, so its variations were not read"}.`;
+			if (cli.flags.unpublishRemoved && variationsIncompleteReason) {
+				errors.push(msg);
+				log.error(msg);
+			} else {
+				log.warn(msg);
+			}
+		}
 		for (const [collection, seenIds] of scopes) {
 			const entries: EntryItem[] = [];
 			for await (const entry of emdash.allEntries(collection, locale)) entries.push(entry);
-			for (const entry of removedFromStore(entries, seenIds, storeOrigins)) {
+			for (const entry of removedFromStore(entries, seenIds, store, storeOrigins)) {
 				if (entry.status !== "published") continue;
 				removedPublished += 1;
 				const label = `${collection} entry "${entry.slug}" (WooCommerce ID ${String(entry.data.woo_id)})`;

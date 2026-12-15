@@ -65,6 +65,7 @@ Routable, with drafts, revisions, search and SEO. One entry per WooCommerce prod
 | product_links | json | { upsells, cross_sells, grouped_products }, each an ordered array of EmDash product entry ids resolved from upsell_ids, cross_sell_ids and grouped_products. Replaces the three reference fields of 0.1.0 |
 | woo_id | integer, required, unique, indexed | id |
 | woo_permalink | url | permalink |
+| woo_store | string, indexed | the store address given to the importer, with its installation path (not a wc/v3 field). Tells which WooCommerce installation an entry came from |
 | woo_modified | datetime, indexed | date_modified_gmt |
 
 ## Collection `product_variations`
@@ -83,7 +84,7 @@ Not routable, drafts and revisions only. One entry per WooCommerce variation.
 | tax_status, tax_class, virtual, downloadable, downloads, download_limit, download_expiry | as in products | same fields |
 | attributes | json | attributes, array of { name, taxonomy, option } |
 | menu_order | integer, indexed | menu_order |
-| woo_id, woo_permalink, woo_modified | as in products | id, permalink, date_modified_gmt |
+| woo_id, woo_permalink, woo_store, woo_modified | as in products | id, permalink, the store address, date_modified_gmt |
 
 ## Taxonomies
 

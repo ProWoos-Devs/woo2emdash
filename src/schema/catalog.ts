@@ -102,6 +102,7 @@ function bookkeepingFields(): FieldDef[] {
 	return [
 		{ slug: "woo_id", label: "WooCommerce ID", type: "integer", required: true, unique: true, indexed: true, source: "id, the key for idempotent re-runs" },
 		{ slug: "woo_permalink", label: "WooCommerce URL", type: "url", source: "permalink, kept for redirects" },
+		{ slug: "woo_store", label: "WooCommerce store", type: "string", indexed: true, source: "the configured store address with its installation path; WooCommerce IDs are only unique inside one store" },
 		{ slug: "woo_modified", label: "Last modified in WooCommerce", type: "datetime", indexed: true, source: "date_modified_gmt, for incremental syncs" },
 	];
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Both collections get a new field, `woo_store`, holding the store address given to the importer with its installation path. `import` stops on a site that lacks it, so run `schema apply` once after updating. Every entry receives the value on its first update, which publishes each existing entry one more time.
+
+### Fixes
+
+- Two WooCommerce installations on one domain (`/` and `/shop2`) are now told apart. The store check compared the origin of product URLs, which is the same for both, so the second installation overwrote the first one's products. Entries are now compared on `woo_store`. Entries written before this version only have their WooCommerce URL and are still judged by its origin until their first update.
+- A listing whose totals change between pages is no longer taken as complete. Before, only the last page's total was compared, so a product removed during the scan could leave a listing that looked whole.
+- With `--unpublish-removed`, a variation listing that cannot be used (it fails its checks or does not match the parent's own list) now makes the command exit with an error. Before, the skipped check was only logged. `--skip-variations` is a choice and stays a plain note.
+
 ## 0.3.1 (2026-12-15)
 
 ### Fixes
