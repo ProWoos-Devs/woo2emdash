@@ -19,8 +19,9 @@ test("relinkImages repoints image blocks, including nested ones, and leaves fail
 		{ _type: "image", asset: { _type: "reference", _ref: "x", url: "https://old/missing.jpg" } },
 		{ _type: "image", asset: { _type: "reference", _ref: "already", url: "/_emdash/api/media/file/z.jpg" } },
 	];
-	const { blocks: out, relinked } = await relinkImages(blocks, fakeMedia);
+	const { blocks: out, relinked, failed } = await relinkImages(blocks, fakeMedia);
 	assert.equal(relinked, 2);
+	assert.equal(failed, 1);
 	const [, a, gallery, missing, already] = out as Array<Record<string, any>>;
 	assert.equal(a?.asset._ref, "media-1");
 	assert.equal(a?.asset.url, "/_emdash/api/media/file/1.jpg");
