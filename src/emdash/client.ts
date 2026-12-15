@@ -114,7 +114,8 @@ export class EmDashClient {
 		return d.items;
 	}
 	async fields(collection: string) {
-		const d = await this.request<{ items?: Array<{ slug: string; type: string }>; fields?: Array<{ slug: string; type: string }> }>(
+		type F = { slug: string; type: string; unique?: boolean; indexed?: boolean };
+		const d = await this.request<{ items?: F[]; fields?: F[] }>(
 			"GET",
 			`/schema/collections/${encodeURIComponent(collection)}/fields`,
 		);
@@ -188,6 +189,10 @@ export class EmDashClient {
 		const qs = new URLSearchParams({ limit: "2", fieldFilters: JSON.stringify({ [field]: value }) });
 		if (locale) qs.set("locale", locale);
 		const d = await this.request<{ items: EntryItem[] }>("GET", `/content/${encodeURIComponent(collection)}?${qs}`);
+		// Updating whichever came first would leave the other stale, and nothing says which one is right.
+		if (d.items.length > 1) {
+			throw new Error(`${collection} has more than one entry with ${field} = ${String(value)} (${d.items.map((i) => i.slug).join(", ")}). Remove the duplicate in EmDash, then run again.`);
+		}
 		return d.items[0];
 	}
 	async getEntry(collection: string, id: string) {

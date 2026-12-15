@@ -23,6 +23,9 @@
 - A run over the whole catalog (no `--limit`, no `--since`, and `--lang` only together with `--locale`) lists published entries whose product or variation is no longer in WooCommerce. The new `--unpublish-removed` flag moves them to draft. Entries made by hand in EmDash and entries from another store are never touched.
 - Upsells, cross-sells and grouped products that point at a product with no EmDash entry are listed per product. The links that resolve are still written.
 - A variation listing that fails no longer stops the whole import.
+- `import` checks the target before writing anything: every field the importer writes must exist with the right type, `woo_id` must be unique and indexed, and the taxonomies for the store must exist and be attached to their collections. A site set up by an older version is stopped with the list of what is missing, and `schema apply` adds it.
+- `schema apply` stops when it cannot read a collection's fields, and reports existing fields and taxonomies that differ from the catalog, which it cannot change.
+- A lookup by WooCommerce ID that matches two entries stops with both slugs named. Before, the first match was updated.
 - Every save and publish carries the entry's revision token. An entry edited in EmDash while the import runs is reported and left as it is.
 - An entry whose WooCommerce data did not change is no longer published again on every run. The summary counts republished, unchanged and skipped entries.
 - Cross references to products that already exist are written with the product itself. The second pass only handles links to products created in the same run.

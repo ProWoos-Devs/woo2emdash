@@ -8,6 +8,7 @@ import { removedFromStore } from "../import/reconcile.ts";
 import { TermSync } from "../import/terms.ts";
 import { log } from "../log.ts";
 import { PRODUCTS, VARIATIONS } from "../schema/catalog.ts";
+import { targetProblems } from "./schema.ts";
 import { WooClient } from "../woo/client.ts";
 import type { WooProduct, WooSetting, WooVariation } from "../woo/types.ts";
 
@@ -114,9 +115,10 @@ export async function runImport(cli: Cli): Promise<boolean> {
 
 	log.step(`${dryRun ? "Dry run: " : ""}importing ${wooCfg.url} into ${emdashCfg.url}${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
 
-	const collections = new Set((await emdash.collections()).map((c) => c.slug));
-	if (!collections.has(PRODUCTS) || !collections.has(VARIATIONS)) {
-		log.error(`Collections ${PRODUCTS} and ${VARIATIONS} are missing. Run "schema apply" first.`);
+	const problems = await targetProblems(emdash, woo);
+	if (problems.length > 0) {
+		for (const problem of problems) log.error(problem);
+		log.error(`The EmDash site is not ready for this import (${problems.length} problems). Run "schema apply" with the store connected; it adds what is missing and names what it cannot change. Nothing was written.`);
 		return false;
 	}
 
