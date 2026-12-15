@@ -30,6 +30,7 @@ export interface Cli {
 		publishPendingDrafts: boolean;
 		includeBuyerData: boolean;
 		unpublishRemoved: boolean;
+		allowOtherStore: boolean;
 	};
 	woo: () => WooConfig;
 	emdash: () => EmDashConfig;
@@ -55,6 +56,7 @@ const OPTIONS = {
 	"publish-pending-drafts": { type: "boolean", default: false },
 	"include-buyer-data": { type: "boolean", default: false },
 	"unpublish-removed": { type: "boolean", default: false },
+	"allow-other-store": { type: "boolean", default: false },
 	help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -133,6 +135,7 @@ export function parseCli(argv: string[]): Cli {
 			publishPendingDrafts: values["publish-pending-drafts"],
 			includeBuyerData: values["include-buyer-data"],
 			unpublishRemoved: values["unpublish-removed"],
+			allowOtherStore: values["allow-other-store"],
 		},
 		woo,
 		emdash,
@@ -168,6 +171,7 @@ Options
   --skip-variations        Import products only
   --include-buyer-data     import: also copy download file locations and purchase notes (left out by default, published content is public)
   --unpublish-removed      import: move published entries that are no longer in WooCommerce to draft (full-catalog runs only; reported either way)
+  --allow-other-store      import: write even though the EmDash entries came from another WooCommerce address (a store that moved to a new domain)
   --publish-pending-drafts import: also update published entries that hold unpublished edits, and publish those edits with the update
   --json                   Machine-readable output
   -h, --help               This text
