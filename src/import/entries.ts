@@ -1,23 +1,82 @@
-import type { EmDashClient, EntryItem } from "../emdash/client.ts";
+import { hasPendingDraft, type EmDashClient, type EntryItem } from "../emdash/client.ts";
 import { PRODUCTS } from "../schema/catalog.ts";
+
+/**
+ * A published entry holds edits that were saved in EmDash and never published.
+ * Updating it would publish those edits together with the WooCommerce data, so
+ * the importer leaves the entry alone unless told otherwise.
+ */
+export class PendingDraftError extends Error {
+	readonly entryId: string;
+	constructor(collection: string, wooId: number, entryId: string) {
+		super(
+			`${collection} entry for WooCommerce ID ${wooId} has unpublished edits in EmDash, left untouched. Publish or discard them in the EmDash admin, or re-run with --publish-pending-drafts to publish them with the update (also the way to finish an interrupted import).`,
+		);
+		this.name = "PendingDraftError";
+		this.entryId = entryId;
+	}
+}
+
+function isConflict(e: unknown): boolean {
+	return e instanceof Error && /^EmDash 409 .*CONFLICT/.test(e.message);
+}
+
+function withoutKeys(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(withoutKeys);
+	if (value && typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const k of Object.keys(value).sort()) {
+			const v = (value as Record<string, unknown>)[k];
+			if (k !== "_key" && v !== undefined && v !== null) out[k] = withoutKeys(v);
+		}
+		return out;
+	}
+	return value ?? null;
+}
+
+/**
+ * The fields of `next` that differ from `current`. Portable Text block keys are
+ * generated on every conversion, so they are ignored: an unchanged description
+ * must not count as an edit.
+ */
+export function changedFields(next: Record<string, unknown>, current: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(next)) {
+		if (v === undefined) continue;
+		if (JSON.stringify(withoutKeys(v)) !== JSON.stringify(withoutKeys(current[k]))) out[k] = v;
+	}
+	return out;
+}
 
 /**
  * Idempotent writes keyed on the `woo_id` field. Each collection's entries are
  * looked up by indexed field filter, so re-runs update instead of duplicating.
+ *
+ * EmDash keeps a save on a published entry as a draft until it is published.
+ * Every save and publish here carries the entry's revision token, so an edit
+ * made in EmDash while the import runs is reported instead of overwritten.
  */
 export class EntryWriter {
 	private readonly known = new Map<string, Map<number, EntryItem>>();
+	/** Latest revision token per entry id, for the second-pass patch. */
+	private readonly revs = new Map<string, string | undefined>();
 	created = 0;
 	updated = 0;
+	/** Publish calls made for entries that already existed. */
+	republished = 0;
+	/** Existing entries whose WooCommerce data matched what EmDash already had. */
+	unchanged = 0;
 
 	private readonly client: EmDashClient;
 	private readonly dryRun: boolean;
 	private readonly locale: string | undefined;
+	private readonly publishPendingDrafts: boolean;
 
-	constructor(client: EmDashClient, dryRun: boolean, locale?: string) {
+	constructor(client: EmDashClient, dryRun: boolean, locale?: string, publishPendingDrafts = false) {
 		this.client = client;
 		this.dryRun = dryRun;
 		this.locale = locale;
+		this.publishPendingDrafts = publishPendingDrafts;
 	}
 
 	entryFor(collection: string, wooId: number): EntryItem | undefined {
@@ -63,6 +122,8 @@ export class EntryWriter {
 		publish: boolean;
 		createdAt?: string | undefined;
 		taxonomies?: Record<string, string[]> | undefined;
+		/** Reference fields, by field slug. EmDash stores these as relations and rejects them inside `data`. */
+		references?: Record<string, string[]> | undefined;
 		/** EmDash entry id (any locale) this entry is a translation of. Only used on create. */
 		translationOf?: string | undefined;
 	}): Promise<EntryItem> {
@@ -86,62 +147,99 @@ export class EntryWriter {
 				if (opts.publish) body.publishedAt = opts.createdAt;
 			}
 			if (opts.taxonomies) body.taxonomies = opts.taxonomies;
-			let item: EntryItem;
+			if (opts.references) body.references = opts.references;
+			let created: { item: EntryItem; rev: string | undefined };
 			try {
-				item = await this.client.createEntry(opts.collection, body);
+				created = await this.client.createEntry(opts.collection, body);
 			} catch (e) {
 				// Slug taken by an unrelated entry (multilingual duplicates, earlier manual content): retry with a unique slug.
 				if (e instanceof Error && /slug/i.test(e.message)) {
 					body.slug = `${opts.slug}-${opts.wooId}`;
-					item = await this.client.createEntry(opts.collection, body);
+					created = await this.client.createEntry(opts.collection, body);
 				} else {
 					throw e;
 				}
 			}
+			let { item, rev } = created;
 			if (opts.publish) {
-				await this.client.publishEntry(opts.collection, item.id);
+				rev = await this.client.publishEntry(opts.collection, item.id, rev);
 				item = { ...item, status: "published" };
 			}
 			this.created += 1;
+			this.revs.set(item.id, rev);
 			this.remember(opts.collection, opts.wooId, item);
 			return item;
 		}
 
-		const body: Record<string, unknown> = { data: opts.data, skipRevision: true };
+		// The list lookup above returns live data only. The detail read adds the
+		// draft state and the revision token every following write is tied to.
+		const detail = await this.client.getEntry(opts.collection, existing.id);
+		const current = detail.item;
+		if (current.status === "published" && hasPendingDraft(current) && !this.publishPendingDrafts) {
+			throw new PendingDraftError(opts.collection, opts.wooId, existing.id);
+		}
+
+		const body: Record<string, unknown> = { data: changedFields(opts.data, current.data), skipRevision: true };
+		if (detail.rev) body._rev = detail.rev;
 		if (this.locale) body.locale = this.locale;
 		if (existing.slug !== opts.slug && !existing.slug.startsWith(`${opts.slug}-`)) body.slug = opts.slug;
 		if (opts.taxonomies) body.taxonomies = opts.taxonomies;
-		let item: EntryItem;
+		if (opts.references) body.references = opts.references;
 		try {
-			item = await this.client.updateEntry(opts.collection, existing.id, body);
-		} catch (e) {
-			if (body.slug && e instanceof Error && /slug/i.test(e.message)) {
-				delete body.slug;
-				item = await this.client.updateEntry(opts.collection, existing.id, body);
-			} else {
-				throw e;
+			let saved: { item: EntryItem; rev: string | undefined };
+			try {
+				saved = await this.client.updateEntry(opts.collection, existing.id, body);
+			} catch (e) {
+				if (body.slug && !isConflict(e) && e instanceof Error && /slug/i.test(e.message)) {
+					delete body.slug;
+					saved = await this.client.updateEntry(opts.collection, existing.id, body);
+				} else {
+					throw e;
+				}
 			}
+			let rev = saved.rev ?? detail.rev;
+			let status = current.status;
+			const staged = hasPendingDraft(saved.item);
+			if (opts.publish && (status !== "published" || staged)) {
+				rev = await this.client.publishEntry(opts.collection, existing.id, rev);
+				status = "published";
+				this.republished += 1;
+			} else if (!opts.publish && status === "published") {
+				rev = await this.client.unpublishEntry(opts.collection, existing.id, rev);
+				status = "draft";
+			} else if (saved.item.draftRevisionId === current.draftRevisionId) {
+				this.unchanged += 1;
+			}
+			this.updated += 1;
+			const merged = { ...saved.item, status };
+			this.revs.set(existing.id, rev);
+			this.remember(opts.collection, opts.wooId, merged);
+			return merged;
+		} catch (e) {
+			if (isConflict(e)) throw new Error(`changed in EmDash while the import was running, left as it is now. Re-run the import to update it. (${(e as Error).message})`);
+			throw e;
 		}
-		let status = existing.status;
-		if (opts.publish && status !== "published") {
-			await this.client.publishEntry(opts.collection, existing.id);
-			status = "published";
-		} else if (!opts.publish && status === "published") {
-			await this.client.unpublishEntry(opts.collection, existing.id);
-			status = "draft";
-		}
-		this.updated += 1;
-		const merged = { ...item, status };
-		this.remember(opts.collection, opts.wooId, merged);
-		return merged;
 	}
 
-	/** Second-pass update of a few fields (used for cross references once every id is known). */
+	/**
+	 * Second-pass update of a few fields on an entry this run already wrote (cross
+	 * references to entries that did not exist yet in the first pass). Tied to the
+	 * revision the first pass left, so an edit made in between is not overwritten.
+	 */
 	async patch(collection: string, id: string, data: Record<string, unknown>, publish: boolean): Promise<void> {
 		if (this.dryRun) return;
 		const body: Record<string, unknown> = { data, skipRevision: true };
+		const rev = this.revs.get(id);
+		if (rev) body._rev = rev;
 		if (this.locale) body.locale = this.locale;
-		await this.client.updateEntry(collection, id, body);
-		if (publish) await this.client.publishEntry(collection, id);
+		try {
+			const saved = await this.client.updateEntry(collection, id, body);
+			let next = saved.rev ?? rev;
+			if (publish && hasPendingDraft(saved.item)) next = await this.client.publishEntry(collection, id, next);
+			this.revs.set(id, next);
+		} catch (e) {
+			if (isConflict(e)) throw new Error(`changed in EmDash while the import was running, left as it is now. Re-run the import to update it. (${(e as Error).message})`);
+			throw e;
+		}
 	}
 }

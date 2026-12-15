@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MediaImporter } from "../src/import/media.ts";
+import { holdBackFailedMedia, MediaImporter } from "../src/import/media.ts";
 import { assignSlugs } from "../src/import/terms.ts";
 
 const term = (id: number, name: string, slug: string) => ({ id, name, slug }) as never;
@@ -49,7 +49,19 @@ test("a failing image is skipped instead of failing the entry", async () => {
 		assert.equal(calls, 1);
 		assert.equal(await media.image({ id: 3, src: "https://other.test/x.jpg", name: "", alt: "" }), undefined);
 		assert.equal(media.failed, 2);
+		assert.equal(media.hasFailed(img), true);
+		assert.equal(media.hasFailed(undefined), false);
+		assert.equal(media.hasFailed({ src: "https://shop.test/never-tried.jpg" }), false);
 	} finally {
 		globalThis.fetch = realFetch;
 	}
+});
+
+test("fields whose images failed are held back from an update, the rest go through", () => {
+	const data: Record<string, unknown> = { title: "Shirt", featured_image: null, gallery: [{ image: { id: "m1" } }], content: [] };
+	assert.deepEqual(holdBackFailedMedia(data, { featured_image: true, gallery: true }), ["featured_image", "gallery"]);
+	assert.deepEqual(data, { title: "Shirt", content: [] });
+	const removed: Record<string, unknown> = { featured_image: null, gallery: [] };
+	assert.deepEqual(holdBackFailedMedia(removed, {}), []);
+	assert.deepEqual(removed, { featured_image: null, gallery: [] });
 });

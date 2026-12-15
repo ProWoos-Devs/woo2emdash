@@ -88,7 +88,30 @@ test("variation stock inheritance is stored explicitly", () => {
 		low_stock_amount: null, weight: "", dimensions: { length: "", width: "", height: "" }, shipping_class: "",
 		image: null, attributes: [], menu_order: 0, parent_id: 7,
 	};
-	const data = variationData(variation, "Fixture", "entry-7", { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" }, () => null, undefined);
+	const data = variationData(variation, "Fixture", { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" }, () => null, undefined);
 	assert.equal(data.manage_stock, false);
 	assert.equal(data.stock_managed_by_parent, true);
+});
+
+test("download locations and purchase notes are left out unless asked for", () => {
+	const product = {
+		id: 15, name: "Manual", slug: "manual", permalink: "https://shop.test/product/manual/", date_created_gmt: "2026-01-01T00:00:00",
+		date_modified_gmt: "2026-01-01T00:00:00", type: "simple", status: "publish", featured: false, catalog_visibility: "visible" as const,
+		description: "", short_description: "", sku: "", price: "5", regular_price: "5", sale_price: "", date_on_sale_from_gmt: null,
+		date_on_sale_to_gmt: null, virtual: true, downloadable: true,
+		downloads: [{ id: "abc", name: "Manual", file: "https://shop.test/wp-content/uploads/woocommerce_uploads/manual.pdf" }],
+		download_limit: -1, download_expiry: -1, external_url: "", button_text: "", tax_status: "taxable" as const, tax_class: "",
+		manage_stock: false, stock_quantity: null, stock_status: "instock" as const, backorders: "no" as const, low_stock_amount: null,
+		sold_individually: false, weight: "", dimensions: { length: "", width: "", height: "" }, shipping_class: "", reviews_allowed: true,
+		average_rating: "0", rating_count: 0, upsell_ids: [], cross_sell_ids: [], parent_id: 0, purchase_note: "<p>Buyer only note</p>",
+		categories: [], tags: [], images: [], attributes: [], default_attributes: [], variations: [], grouped_products: [], menu_order: 0, meta_data: [],
+	};
+	const units = { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" };
+	const safe = productData(product, units, () => null, undefined, []);
+	assert.deepEqual(safe.downloads, [{ id: "abc", name: "Manual" }]);
+	assert.equal(safe.purchase_note, null);
+	assert.ok(!JSON.stringify(safe).includes("woocommerce_uploads"));
+	const full = productData(product, units, () => null, undefined, [], { buyerData: true });
+	assert.deepEqual(full.downloads, product.downloads);
+	assert.equal(full.purchase_note, "Buyer only note");
 });

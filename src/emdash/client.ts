@@ -29,6 +29,11 @@ export class EmDashClient {
 		if (match) this.cookie = match[1] ?? null;
 		if (res.body) await res.text().catch(() => undefined);
 		if (!this.cookie) {
+			if (res.status === 409) {
+				throw new Error(
+					`EmDash dev bypass refused (HTTP 409): the site has not been set up yet. Finish the setup wizard at ${this.origin}/_emdash/admin/setup, or on a local test site open ${this.base}/setup/dev-bypass?content=0 once to skip it.`,
+				);
+			}
 			throw new Error(
 				`EmDash dev bypass gave no session (HTTP ${res.status}). Pass --emdash-token for a non-local site.`,
 			);
@@ -190,18 +195,22 @@ export class EmDashClient {
 		return { item: d.item, rev: d._rev };
 	}
 	async createEntry(collection: string, body: Record<string, unknown>) {
-		const d = await this.request<{ item: EntryItem }>("POST", `/content/${encodeURIComponent(collection)}`, body);
-		return d.item;
+		const d = await this.request<{ item: EntryItem; _rev?: string }>("POST", `/content/${encodeURIComponent(collection)}`, body);
+		return { item: d.item, rev: d._rev };
 	}
+	/** Pass `_rev` in the body to make the save conditional: EmDash answers 409 when the entry changed since that token was issued. */
 	async updateEntry(collection: string, id: string, body: Record<string, unknown>) {
-		const d = await this.request<{ item: EntryItem }>("PUT", `/content/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, body);
-		return d.item;
+		const d = await this.request<{ item: EntryItem; _rev?: string }>("PUT", `/content/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, body);
+		return { item: d.item, rev: d._rev };
 	}
-	async publishEntry(collection: string, id: string) {
-		await this.request<unknown>("POST", `/content/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/publish`);
+	/** Returns the entry's new revision token. With `rev`, publishes only if the entry is still at that revision. */
+	async publishEntry(collection: string, id: string, rev?: string) {
+		const d = await this.request<{ _rev?: string } | undefined>("POST", `/content/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/publish`, rev ? { _rev: rev } : undefined);
+		return d?._rev;
 	}
-	async unpublishEntry(collection: string, id: string) {
-		await this.request<unknown>("POST", `/content/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/unpublish`);
+	async unpublishEntry(collection: string, id: string, rev?: string) {
+		const d = await this.request<{ _rev?: string } | undefined>("POST", `/content/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/unpublish`, rev ? { _rev: rev } : undefined);
+		return d?._rev;
 	}
 
 	// Media
@@ -219,6 +228,15 @@ export interface EntryItem {
 	status: string;
 	data: Record<string, unknown>;
 	publishedAt?: string | null;
+	/** Revision currently live, null when the entry was never published. */
+	liveRevisionId?: string | null;
+	/** Revision holding unpublished edits. Null or equal to the live one when there are none. */
+	draftRevisionId?: string | null;
+}
+
+/** True when the entry carries saved edits that are not live yet. */
+export function hasPendingDraft(item: EntryItem): boolean {
+	return Boolean(item.draftRevisionId) && item.draftRevisionId !== item.liveRevisionId;
 }
 
 export interface MediaUploadItem {

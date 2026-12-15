@@ -1,9 +1,9 @@
 import type { Cli } from "../config.ts";
 import { EmDashClient } from "../emdash/client.ts";
 import { entrySlug, gmtDate, productData, productLanguage, variationData, type StoreUnits } from "../import/convert.ts";
-import { EntryWriter } from "../import/entries.ts";
+import { EntryWriter, PendingDraftError } from "../import/entries.ts";
 import { hasImageBlock, relinkImages } from "../import/images.ts";
-import { MediaImporter, type MediaValue } from "../import/media.ts";
+import { holdBackFailedMedia, MediaImporter, type MediaValue } from "../import/media.ts";
 import { TermSync } from "../import/terms.ts";
 import { log } from "../log.ts";
 import { PRODUCTS, VARIATIONS } from "../schema/catalog.ts";
@@ -14,6 +14,15 @@ interface Pending {
 	product: WooProduct;
 	entryId: string;
 	publish: boolean;
+	/** Cross references still to write in the second pass: a linked product did not exist yet, or the entry was skipped. */
+	linksDeferred: boolean;
+}
+
+const linkIds = (p: WooProduct) => [...new Set([...p.upsell_ids, ...p.cross_sell_ids, ...p.grouped_products])];
+
+function productLinks(p: WooProduct, resolved: Map<number, string>) {
+	const resolve = (ids: number[]) => ids.map((id) => resolved.get(id)).filter((id): id is string => Boolean(id));
+	return { upsells: resolve(p.upsell_ids), cross_sells: resolve(p.cross_sell_ids), grouped_products: resolve(p.grouped_products) };
 }
 
 async function storeUnits(woo: WooClient): Promise<StoreUnits> {
@@ -70,11 +79,14 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	const mediaOrigins = new Set([new URL(wooCfg.url).origin, ...cli.flags.mediaOrigins]);
 	const media = cli.flags.skipMedia ? undefined : new MediaImporter(emdash, mediaOrigins, dryRun);
 	const locale = cli.flags.locale;
-	const writer = new EntryWriter(emdash, dryRun, locale);
+	const writer = new EntryWriter(emdash, dryRun, locale, cli.flags.publishPendingDrafts);
 	const terms = new TermSync(woo, emdash, dryRun, locale);
 	let relinkedImages = 0;
 	let linkedTranslations = 0;
 	const errors: string[] = [];
+	let conflicts = 0;
+	let mediaIncomplete = 0;
+	const convertOptions = { buyerData: cli.flags.includeBuyerData };
 
 	log.step(`${dryRun ? "Dry run: " : ""}importing ${wooCfg.url} into ${emdashCfg.url}${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
 
@@ -103,6 +115,8 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		if (cli.flags.lang && productLanguage(p) !== cli.flags.lang.toLowerCase()) continue;
 		if (cli.flags.limit !== undefined && seen >= cli.flags.limit) break;
 		seen += 1;
+		const currentVisibility = p.post_status;
+		const publish = p.status === "publish" && !p.post_password && currentVisibility !== "private" && currentVisibility !== "draft";
 		try {
 			const [first, ...rest] = p.images;
 			const existing = await writer.find(PRODUCTS, p.id);
@@ -110,19 +124,30 @@ export async function runImport(cli: Cli): Promise<boolean> {
 			const gallery: MediaValue[] = media
 				? (await Promise.all(rest.map((img) => media.image(img)))).filter((m): m is MediaValue => Boolean(m))
 				: ((existing?.data.gallery ?? []) as Array<{ image: MediaValue }>).map((item) => item.image);
-			const currentVisibility = (p as WooProduct & { post_status?: string }).post_status;
-			const publish = p.status === "publish" && !p.post_password && currentVisibility !== "private" && currentVisibility !== "draft";
-			const data = productData(p, units, terms.attributeTaxonomy, featured, gallery);
+			const data = productData(p, units, terms.attributeTaxonomy, featured, gallery, convertOptions);
+			let failedImages = media ? p.images.filter((img) => media.hasFailed(img)).length : 0;
+			let contentFailed = false;
+			// Links to products that already exist go into this one write. The rest wait for the second pass.
+			const wanted = linkIds(p);
+			const resolvedLinks = await writer.resolveReferences(wanted);
+			const linksDeferred = resolvedLinks.size < wanted.length;
+			if (!linksDeferred) data.product_links = productLinks(p, resolvedLinks);
 			if (Array.isArray(data.content) && data.content.length > 0) {
 				if (media) {
 					const r = await relinkImages(data.content, media);
 					data.content = r.blocks;
 					relinkedImages += r.relinked;
+					failedImages += r.failed;
+					contentFailed = r.failed > 0;
 				} else if (hasImageBlock(data.content)) {
 					data.content = existing?.data.content ?? data.content;
 					if (!existing) throw new Error("--skip-media cannot create a product with description images. Remove --skip-media or omit those images.");
 				}
 			}
+			// A failed download is not a removal: keep what the entry already has and retry on the next run.
+			const held = existing && media
+				? holdBackFailedMedia(data, { featured_image: media.hasFailed(first), gallery: rest.some((img) => media.hasFailed(img)), content: contentFailed })
+				: [];
 			let translationOf: string | undefined;
 			if (locale && p.wcml_translations) {
 				for (const [lang, wooId] of Object.entries(p.wcml_translations)) {
@@ -145,9 +170,20 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				taxonomies: await termAssignments(p, terms),
 				translationOf,
 			});
-			pending.push({ product: p, entryId: entry.id, publish });
+			pending.push({ product: p, entryId: entry.id, publish, linksDeferred });
+			if (failedImages > 0) {
+				mediaIncomplete += 1;
+				const msg = `product ${p.id} ${p.name}: ${failedImages} images could not be transferred${held.length > 0 ? `, kept as they were in EmDash: ${held.join(", ")}` : ""}. Re-run the import to retry.`;
+				errors.push(msg);
+				log.error(msg);
+			}
 			log.info(`${p.type.padEnd(8)} ${p.id} ${p.name}${cli.flags.skipMedia ? "" : ` (${p.images.length} images)`}`);
 		} catch (e) {
+			if (e instanceof PendingDraftError) {
+				conflicts += 1;
+				// Its variations are separate entries and still follow WooCommerce.
+				pending.push({ product: p, entryId: e.entryId, publish, linksDeferred: false });
+			}
 			const msg = `product ${p.id} ${p.name}: ${e instanceof Error ? e.message : String(e)}`;
 			errors.push(msg);
 			log.error(msg);
@@ -163,23 +199,36 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				try {
 					const existing = await writer.find(VARIATIONS, v.id);
 					const featured = media ? await media.image(v.image ?? undefined) : existing?.data.featured_image as MediaValue | undefined;
-					const data = variationData(v, product.name, entryId, units, terms.attributeTaxonomy, featured);
+					const data = variationData(v, product.name, units, terms.attributeTaxonomy, featured, convertOptions);
+					let failedImages = media?.hasFailed(v.image) ? 1 : 0;
+					let contentFailed = false;
 					if (Array.isArray(data.content) && data.content.length > 0 && media) {
 						const r = await relinkImages(data.content, media);
 						data.content = r.blocks;
 						relinkedImages += r.relinked;
+						failedImages += r.failed;
+						contentFailed = r.failed > 0;
 					}
+					const held = existing && media ? holdBackFailedMedia(data, { featured_image: media.hasFailed(v.image), content: contentFailed }) : [];
 					await writer.upsert({
 						collection: VARIATIONS,
 						wooId: v.id,
 						slug: `${entrySlug(product.slug, product.id)}-${v.id}`,
 						data,
-					publish: publish && v.status === "publish",
+						references: { product: [entryId] },
+						publish: publish && v.status === "publish",
 						createdAt: gmtDate(v.date_created_gmt),
 						taxonomies: await variationTerms(v, terms),
 					});
 					variationsDone += 1;
+					if (failedImages > 0) {
+						mediaIncomplete += 1;
+						const msg = `variation ${v.id} of ${product.name}: ${failedImages} images could not be transferred${held.length > 0 ? `, kept as they were in EmDash: ${held.join(", ")}` : ""}. Re-run the import to retry.`;
+						errors.push(msg);
+						log.error(msg);
+					}
 				} catch (e) {
+					if (e instanceof PendingDraftError) conflicts += 1;
 					const msg = `variation ${v.id} of ${product.name}: ${e instanceof Error ? e.message : String(e)}`;
 					errors.push(msg);
 					log.error(msg);
@@ -191,11 +240,10 @@ export async function runImport(cli: Cli): Promise<boolean> {
 
 	log.step("Cross references");
 	let linked = 0;
-	const ids = [...new Set(pending.flatMap(({ product }) => [...product.upsell_ids, ...product.cross_sell_ids, ...product.grouped_products]))];
-	const resolved = await writer.resolveReferences(ids);
-	const resolve = (ids: number[]) => ids.map((id) => resolved.get(id)).filter((id): id is string => Boolean(id));
-	for (const { product, entryId, publish } of pending) {
-		const data = { product_links: { upsells: resolve(product.upsell_ids), cross_sells: resolve(product.cross_sell_ids), grouped_products: resolve(product.grouped_products) } };
+	const deferred = pending.filter((item) => item.linksDeferred);
+	const resolved = await writer.resolveReferences([...new Set(deferred.flatMap(({ product }) => linkIds(product)))]);
+	for (const { product, entryId, publish } of deferred) {
+		const data = { product_links: productLinks(product, resolved) };
 		try {
 			await writer.patch(PRODUCTS, entryId, data, publish);
 			linked += 1;
@@ -208,9 +256,10 @@ export async function runImport(cli: Cli): Promise<boolean> {
 
 	log.step("Summary");
 	log.ok(
-		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
+		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references written in a second pass${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
 	);
-	if (media && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.`);
+	if (!dryRun) log.ok(`Existing entries: ${writer.republished} republished, ${writer.unchanged} unchanged, ${conflicts} left untouched because of unpublished edits.`);
+	if (media && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.${mediaIncomplete > 0 ? ` ${mediaIncomplete} entries are missing images until a re-run succeeds.` : ""}`);
 	if (emdash.retries > 0) log.warn(`${emdash.retries} requests had to be retried (EmDash answered 429/5xx). On Cloudflare's free Workers plan that is the 10 ms CPU limit; the paid plan allows 30 s.`);
 	if (errors.length > 0) {
 		log.error(`${errors.length} errors:`);

@@ -46,7 +46,7 @@ Routable, with drafts, revisions, search and SEO. One entry per WooCommerce prod
 | tax_class | string | tax_class |
 | virtual | boolean | virtual |
 | downloadable | boolean | downloadable |
-| downloads | json | downloads, array of { id, name, file } |
+| downloads | json | downloads, array of { id, name }. The file location is added only with `--include-buyer-data` |
 | download_limit | integer | download_limit, -1 is unlimited |
 | download_expiry | integer | download_expiry in days, -1 is never |
 | gallery | repeater of image | images[1..], each uploaded to EmDash media |
@@ -56,7 +56,7 @@ Routable, with drafts, revisions, search and SEO. One entry per WooCommerce prod
 | catalog_visibility | select visible, catalog, search, hidden | catalog_visibility |
 | menu_order | integer, indexed | menu_order |
 | sold_individually | boolean | sold_individually |
-| purchase_note | text | purchase_note |
+| purchase_note | text | purchase_note, only with `--include-buyer-data`, empty otherwise |
 | reviews_allowed | boolean | reviews_allowed |
 | average_rating | number | average_rating |
 | rating_count | integer | rating_count |
@@ -74,7 +74,7 @@ Not routable, drafts and revisions only. One entry per WooCommerce variation.
 | Field | Type | Source in wc/v3 |
 |---|---|---|
 | title | string, required | name |
-| product | reference to products, required, indexed | parent_id |
+| product | reference to products, required | parent_id |
 | content | portableText | description |
 | stock_managed_by_parent | boolean, default false | true when manage_stock is "parent"; manage_stock itself is then stored as false |
 | sku, gtin, featured_image, regular_price, sale_price, price, currency, sale_from, sale_to | as in products | same fields, featured_image from image |
