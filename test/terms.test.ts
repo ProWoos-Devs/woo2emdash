@@ -67,3 +67,13 @@ test("attribute names that collapse into one EmDash taxonomy are reported", () =
 	const [message] = attributeNameCollisions(["pa_plug-type", "pa_color", "pa_plug_type"]);
 	assert.match(message ?? "", /pa_plug-type and pa_plug_type would both become the EmDash taxonomy pa_plug_type/);
 });
+
+test("a dry run counts the terms it would create, each once", async () => {
+	const stores = fakeStores([{ id: 12, name: "Red", slug: "red" }], []);
+	const sync = new TermSync(stores.woo, stores.emdash, true);
+	await sync.load();
+	await sync.ensureById("product_tag", 12);
+	await sync.ensureById("product_tag", 12);
+	assert.equal(sync.created, 1);
+	assert.deepEqual(stores.created, []);
+});

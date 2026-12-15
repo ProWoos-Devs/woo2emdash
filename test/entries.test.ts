@@ -23,7 +23,9 @@ function fakeClient(entry: EntryItem & { draft?: Record<string, unknown> }) {
 			calls.push("get");
 			return { item: view(), rev: rev() };
 		},
-		async updateEntry(_c: string, _id: string, body: { data: Record<string, unknown>; _rev?: string }) {
+		slugs: [] as string[],
+		async updateEntry(_c: string, _id: string, body: { data: Record<string, unknown>; _rev?: string; slug?: string }) {
+			if (body.slug) client.slugs.push(body.slug);
 			calls.push(`put ${JSON.stringify(body.data)} ${body._rev}`);
 			if (body._rev !== rev()) throw conflict();
 			if (Object.keys(body.data).length > 0) {
@@ -104,4 +106,15 @@ test("an edit made in EmDash between the two passes stops the second pass", asyn
 
 test("changedFields ignores Portable Text keys and treats null like a missing value", () => {
 	assert.deepEqual(changedFields({ a: null, b: 1, c: [{ _key: "x", t: "same" }] }, { b: 2, c: [{ _key: "y", t: "same" }] }), { b: 1 });
+});
+
+test("a slug shortened in WooCommerce is updated, the importer's own collision suffix is kept", async () => {
+	const renamed = fakeClient({ ...published({ price: 1 }), slug: "shirt-blue" });
+	const writer = new EntryWriter(renamed as unknown as EmDashClient, false);
+	await upsert(writer, { price: 1 });
+	assert.ok(renamed.slugs.includes("shirt"));
+
+	const suffixed = fakeClient({ ...published({ price: 1 }), slug: "shirt-121" });
+	await upsert(new EntryWriter(suffixed as unknown as EmDashClient, false), { price: 1 });
+	assert.deepEqual(suffixed.slugs, []);
 });

@@ -166,6 +166,7 @@ export class TermSync {
 			if (this.dryRun) {
 				ref = { slug, id: `dry-run:${slug}` };
 				existing.set(slug, ref);
+				this.created += 1;
 				this.resolved.get(taxonomy)!.set(term.id, ref);
 				return ref;
 			}

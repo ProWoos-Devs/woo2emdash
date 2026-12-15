@@ -70,10 +70,13 @@ export async function analyze(cli: Cli): Promise<void> {
 	const params: Record<string, string> = { status: "any", _fields: "id,type,status,permalink,variations,attributes,images,sale_price,sku,wcml_language" };
 	if (cli.flags.lang) params.lang = cli.flags.lang; // honored by WC Multilang 1.3.0+, ignored elsewhere
 	let languageField = 0;
-	for await (const p of woo.all<WooProduct>("products", params, cli.flags.limit)) {
+	// The limit counts products of the requested language, as in import: a store
+	// that ignores the lang parameter returns the other languages first.
+	for await (const p of woo.all<WooProduct>("products", params)) {
 		if (typeof p.wcml_language === "string") languageField += 1;
 		const prefix = productLanguage(p);
 		if (cli.flags.lang && prefix !== cli.flags.lang.toLowerCase()) continue;
+		if (cli.flags.limit !== undefined && products.counted >= cli.flags.limit) break;
 		products.counted += 1;
 		bump(products.byType, p.type);
 		bump(products.byStatus, p.status);
@@ -123,7 +126,7 @@ export async function analyze(cli: Cli): Promise<void> {
 			.join(", ");
 	console.log(`Store            ${store.url}`);
 	console.log(`Currency         ${store.currency ?? "?"}   weight ${store.weightUnit ?? "?"}   dimensions ${store.dimensionUnit ?? "?"}`);
-	console.log(`Products         ${products.counted} counted of ${products.total} total${cli.flags.lang ? ` (language ${cli.flags.lang})` : ""}`);
+	console.log(`Products         ${products.counted} counted${cli.flags.lang ? ` in language ${cli.flags.lang}` : ""}${cli.flags.limit !== undefined ? ` (stopped at --limit ${cli.flags.limit})` : ""}, ${products.total} in the whole store`);
 	console.log(`  by type        ${fmt(products.byType)}`);
 	console.log(`  by status      ${fmt(products.byStatus)}`);
 	console.log(`  by language    ${fmt(products.byLanguagePrefix)}`);

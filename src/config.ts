@@ -72,6 +72,15 @@ export function serviceUrl(input: string): URL {
 	return url;
 }
 
+/** An ISO 8601 date that exists: JavaScript alone reads 2026-02-31 as March 3. */
+export function isRealDate(input: string): boolean {
+	const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(input);
+	if (!m || Number.isNaN(new Date(input).getTime())) return false;
+	const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+	const check = new Date(Date.UTC(y, mo - 1, d));
+	return check.getUTCFullYear() === y && check.getUTCMonth() === mo - 1 && check.getUTCDate() === d;
+}
+
 export function parseCli(argv: string[]): Cli {
 	const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
 	const env = process.env;
@@ -93,13 +102,13 @@ export function parseCli(argv: string[]): Cli {
 		token: values["emdash-token"] ?? env.EMDASH_TOKEN,
 	});
 
-	if (values.since !== undefined && Number.isNaN(new Date(values.since).getTime())) {
+	if (values.since !== undefined && !isRealDate(values.since)) {
 		throw new Error("--since must be an ISO 8601 date, e.g. 2026-09-01 or 2026-09-01T00:00:00Z.");
 	}
 	const limitRaw = values.limit;
-	const limit = limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10);
-	if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-		throw new Error("--limit must be a positive integer.");
+	const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+	if (limitRaw !== undefined && (!/^[1-9]\d*$/.test(limitRaw) || !Number.isSafeInteger(limit))) {
+		throw new Error("--limit must be a positive whole number.");
 	}
 
 	return {
