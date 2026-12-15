@@ -3,6 +3,7 @@ import { EmDashClient } from "../emdash/client.ts";
 import { log } from "../log.ts";
 import { collectionProblems, taxonomyProblems } from "../schema/check.ts";
 import {
+	attributeNameCollisions,
 	attributeTaxonomy,
 	catalogCollections,
 	catalogTaxonomies,
@@ -113,7 +114,11 @@ export async function schemaApply(cli: Cli): Promise<void> {
 	let wooConnected = false;
 	try {
 		const woo = new WooClient(cli.woo());
-		for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) taxonomies.push(attributeTaxonomy(a));
+		const attributes: WooGlobalAttribute[] = [];
+		for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) attributes.push(a);
+		const collisions = attributeNameCollisions(attributes.map((a) => a.slug));
+		if (collisions.length > 0) throw new Error(collisions.join(" "));
+		for (const a of attributes) taxonomies.push(attributeTaxonomy(a));
 		wooConnected = true;
 	} catch (e) {
 		if (e instanceof Error && /connection missing/.test(e.message)) {
@@ -148,7 +153,10 @@ export async function targetProblems(client: EmDashClient, woo: WooClient): Prom
 		else problems.push(...collectionProblems(def, await client.fields(def.slug)));
 	}
 	const taxonomies: TaxonomyDef[] = [...catalogTaxonomies];
-	for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) taxonomies.push(attributeTaxonomy(a));
+	const attributes: WooGlobalAttribute[] = [];
+	for await (const a of woo.all<WooGlobalAttribute>("products/attributes")) attributes.push(a);
+	problems.push(...attributeNameCollisions(attributes.map((a) => a.slug)));
+	for (const a of attributes) taxonomies.push(attributeTaxonomy(a));
 	problems.push(...taxonomyProblems(taxonomies, await client.taxonomies()));
 	return problems;
 }

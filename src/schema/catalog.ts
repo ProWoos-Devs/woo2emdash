@@ -193,3 +193,17 @@ export function attributeTaxonomy(attr: { name: string; slug: string }): Taxonom
 		source: `global attribute ${attr.slug}`,
 	};
 }
+
+/**
+ * WooCommerce attribute taxonomies that would share one EmDash taxonomy name,
+ * such as pa_plug-type and pa_plug_type. Their terms would be mixed in one
+ * taxonomy, so the caller stops before writing anything.
+ */
+export function attributeNameCollisions(wooTaxonomies: string[]): string[] {
+	const byName = new Map<string, string[]>();
+	for (const slug of wooTaxonomies) {
+		const name = attributeTaxonomyName(slug);
+		byName.set(name, [...(byName.get(name) ?? []), slug]);
+	}
+	return [...byName].filter(([, slugs]) => slugs.length > 1).map(([name, slugs]) => `WooCommerce attributes ${slugs.join(" and ")} would both become the EmDash taxonomy ${name}. Rename one of them in WooCommerce.`);
+}

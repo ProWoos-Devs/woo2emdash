@@ -11,6 +11,8 @@
 
 ### Fixes
 
+- A WooCommerce term is no longer attached to an unrelated EmDash term that happens to hold its suffixed slug (`red-12`). A slug EmDash already holds is reused only by the term of the same name, for the plain slug and every suffix.
+- Two WooCommerce attributes whose names become the same EmDash taxonomy (`pa_plug-type` and `pa_plug_type`) stop `schema apply` and `import` with both named. Before, their terms were mixed in one taxonomy.
 - A tag, category, brand or attribute value removed in WooCommerce is now removed from the entry. Before, the last term of a taxonomy stayed assigned.
 - An image that fails to download no longer removes the image already in EmDash. On an existing entry the featured image, the whole gallery, or the description is left as it was when one of its images fails, and the entry is listed in the summary. Images are only removed when WooCommerce no longer lists them.
 

@@ -7,11 +7,15 @@ import type { WooGlobalAttribute, WooTerm } from "../woo/types.ts";
 interface TermRef {
 	slug: string;
 	id: string;
+	/** Name of the EmDash term. EmDash terms cannot carry a WooCommerce ID, so the name is what tells whose term it is. */
+	label?: string;
 }
 
 // Allocate from the entire source taxonomy, including terms outside a limited run.
 // Reserve natural slugs first so a generated suffix cannot steal another term's slug.
-export function assignSlugs(terms: WooTerm[], existing: Map<string, { label: string }>): Map<number, string> {
+// A slug EmDash already holds is only reused by the source term of the same name:
+// that applies to the plain slug and to every suffixed candidate alike.
+export function assignSlugs(terms: WooTerm[], existing: Map<string, { label?: string | undefined }>): Map<number, string> {
 	const groups = new Map<string, WooTerm[]>();
 	for (const term of terms.sort((a, b) => a.id - b.id)) {
 		const slug = termSlug(term);
@@ -31,12 +35,17 @@ export function assignSlugs(terms: WooTerm[], existing: Map<string, { label: str
 		for (const term of group) {
 			if (term === owner) continue;
 			let slug = `${base}-${term.id}`;
-			while (reserved.has(slug)) slug += `-${term.id}`;
+			while (reserved.has(slug) || heldByAnother(existing, slug, term)) slug += `-${term.id}`;
 			reserved.add(slug);
 			result.set(term.id, slug);
 		}
 	}
 	return result;
+}
+
+function heldByAnother(existing: Map<string, { label?: string | undefined }>, slug: string, term: WooTerm): boolean {
+	const held = existing.get(slug);
+	return held !== undefined && held.label !== undefined && held.label !== term.name;
 }
 
 /**
@@ -117,7 +126,7 @@ export class TermSync {
 		this.wooByName.set(taxonomy, byName);
 		const existingTerms = await this.emdash.terms(taxonomy, this.locale);
 		const existing = new Map(existingTerms.map((t) => [t.slug, { label: t.label, id: t.id }]));
-		this.emdashTerms.set(taxonomy, new Map([...existing].map(([slug, term]) => [slug, { slug, id: term.id }])));
+		this.emdashTerms.set(taxonomy, new Map([...existing].map(([slug, term]) => [slug, { slug, id: term.id, label: term.label }])));
 		this.resolved.set(taxonomy, new Map());
 		this.sourceSlugs.set(taxonomy, assignSlugs([...byId.values()], existing));
 		this.inflight.set(taxonomy, new Map());
@@ -160,21 +169,21 @@ export class TermSync {
 				this.resolved.get(taxonomy)!.set(term.id, ref);
 				return ref;
 			}
-			ref = await this.create(taxonomy, slug, term, parent);
-			if (!ref) {
-				// Conflict: someone else holds that slug in EmDash. Re-read the list
-				// (another process may have created it) before falling back to a suffix.
+			// A slug that turns out to be taken is reused only when the term holding it
+			// has this term's name (another process created it meanwhile). Otherwise it
+			// belongs to something else, and the next free suffix is tried.
+			const reserved = new Set(slugs.values());
+			for (let attempt = 0; attempt < 5 && !ref; attempt += 1) {
+				ref = await this.create(taxonomy, slug, term, parent);
+				if (ref) break;
 				await this.reload(taxonomy);
-				ref = existing.get(slug);
-			}
-			if (!ref) {
-				const reserved = new Set(slugs.values());
-				do { slug += `-${term.id}`; } while (reserved.has(slug));
-				ref = existing.get(slug) ?? (await this.create(taxonomy, slug, term, parent));
-				if (!ref) {
-					await this.reload(taxonomy);
-					ref = existing.get(slug);
+				const held = existing.get(slug);
+				if (held && !heldByAnother(existing, slug, term)) {
+					ref = held;
+					break;
 				}
+				do { slug += `-${term.id}`; } while (reserved.has(slug) || heldByAnother(existing, slug, term));
+				ref = existing.get(slug);
 			}
 			if (!ref) throw new Error(`${taxonomy}: could not create term ${term.slug} (${term.id})`);
 			existing.set(slug, ref);
@@ -187,7 +196,7 @@ export class TermSync {
 	private async reload(taxonomy: string): Promise<void> {
 		const existing = this.emdashTerms.get(taxonomy)!;
 		for (const t of await this.emdash.terms(taxonomy, this.locale)) {
-			if (!existing.has(t.slug)) existing.set(t.slug, { slug: t.slug, id: t.id });
+			if (!existing.has(t.slug)) existing.set(t.slug, { slug: t.slug, id: t.id, label: t.label });
 		}
 	}
 
@@ -200,7 +209,7 @@ export class TermSync {
 		if (term.description) body.description = term.description;
 		try {
 			const made = await this.emdash.createTerm(taxonomy, body);
-			return { slug: made.slug, id: made.id };
+			return { slug: made.slug, id: made.id, label: term.name };
 		} catch (e) {
 			if (e instanceof Error && /\b409\b|CONFLICT/.test(e.message)) return undefined;
 			throw e;
