@@ -41,6 +41,8 @@ The location of downloadable files and the purchase note are buyer-only in WooCo
 
 A product or variation deleted in WooCommerce keeps its EmDash entry. A run over the whole catalog lists the published ones, and `--unpublish-removed` moves them to draft. Runs narrowed with `--limit` or `--since`, or with `--lang` and no `--locale`, do not check, because they cannot tell a removed product from one they did not read.
 
+Import one WooCommerce store per EmDash site. WooCommerce IDs are only unique inside one store, so the import stops when the site already holds a catalog from another address. `--allow-other-store` is for a store that moved to a new domain.
+
 After the import, `redirects` writes a 301 map from every published product's old WooCommerce URL to its EmDash URL, in the EmDash seed `redirects` format. Pass `--pattern /shop/{slug}` if your product pages do not live under the collection's URL pattern, and `--out redirects.json` to write a file.
 
 ```sh

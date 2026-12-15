@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `--unpublish-removed` no longer acts on a WooCommerce listing it cannot prove complete. A product listing must carry both pagination headers on every page, be read to its last page, list no ID twice and contain as many products as WooCommerce announced; a variation listing must also match the parent's own list of variations. Otherwise nothing is checked for removal, and with `--unpublish-removed` the command exits with an error. Before, a response with a total and no page count was read as complete and could move existing products to draft.
+- A listing without a page count is now read until a page comes back short. Before, only its first page was read.
+- An EmDash site that already holds a catalog from another WooCommerce address is no longer written to: the import stops before the first write. An entry found by WooCommerce ID whose stored WooCommerce URL is on another origin is also left untouched. Before, a second store with overlapping IDs overwrote the first store's products. The new `--allow-other-store` flag is for a store that moved to a new domain.
+- `--skip-media` keeps a variation's description when it contains images, as it already did for products. Before, the uploaded image was replaced by the WooCommerce address. The summary counts the descriptions left as they are.
+
 ## 0.3.0 (2026-12-15)
 
 ### Breaking

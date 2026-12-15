@@ -24,3 +24,24 @@ export function removedFromStore(entries: Iterable<EntryItem>, seen: ReadonlySet
 	}
 	return out;
 }
+
+/** Origin of a WooCommerce permalink, undefined when it is not a usable URL. */
+export function storeOrigin(permalink: unknown): string | undefined {
+	try {
+		return new URL(String(permalink)).origin;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * WooCommerce IDs are only unique inside one store. An entry found by ID whose
+ * stored WooCommerce URL is on another origin belongs to a different store (or
+ * to this store before it changed domains), and writing to it would replace
+ * that store's product. True when the two addresses are on different origins.
+ */
+export function fromOtherStore(existingPermalink: unknown, incomingPermalink: unknown): boolean {
+	const existing = storeOrigin(existingPermalink);
+	const incoming = storeOrigin(incomingPermalink);
+	return existing !== undefined && incoming !== undefined && existing !== incoming;
+}
