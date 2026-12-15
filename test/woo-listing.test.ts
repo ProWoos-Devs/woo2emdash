@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fromOtherStore } from "../src/import/reconcile.ts";
+import type { EntryItem } from "../src/emdash/client.ts";
+import { entryStore, storeKey } from "../src/import/reconcile.ts";
 import { WooClient, type ListingCheck } from "../src/woo/client.ts";
 
 /** Serve `pages` in order; `headers(page)` gives the pagination headers of each response. */
@@ -62,9 +63,27 @@ test("a listing cut short by a limit is not complete", async () => {
 	assert.equal(check.complete, false);
 });
 
-test("an entry whose stored WooCommerce URL is on another origin belongs to another store", () => {
-	assert.equal(fromOtherStore("https://shop-a.test/product/book/", "https://shop-b.test/product/other/"), true);
-	assert.equal(fromOtherStore("https://shop-a.test/product/book/", "https://shop-a.test/product/book-renamed/"), false);
-	assert.equal(fromOtherStore("https://shop-a.test/product/x/?attribute_pa_color=red", "https://shop-a.test/product/x/"), false);
-	assert.equal(fromOtherStore(undefined, "https://shop-b.test/product/other/"), false);
+test("totals that change between pages invalidate the listing", async () => {
+	// Page one announces 101 items on two pages; page two is empty and announces 100 on one page.
+	const { ids, check } = await read([items(1, 100), []], (page) => (page === 1 ? { "x-wp-total": "101", "x-wp-totalpages": "2" } : { "x-wp-total": "100", "x-wp-totalpages": "1" }));
+	assert.equal(ids.length, 100);
+	assert.equal(check.complete, false);
+	assert.match(check.reason ?? "", /the catalog changed while it was being read/);
+});
+
+const entry = (data: Record<string, unknown>): EntryItem => ({ id: "e", slug: "book", status: "published", data });
+
+test("two installations on one domain are different stores", () => {
+	assert.equal(storeKey("https://woo.test/"), "https://woo.test");
+	assert.equal(storeKey("https://woo.test/shop2/"), "https://woo.test/shop2");
+	const fromRoot = entry({ woo_id: 14, woo_store: "https://woo.test", woo_permalink: "https://woo.test/book/" });
+	assert.equal(entryStore(fromRoot, "https://woo.test", "https://woo.test/book/"), "same");
+	assert.equal(entryStore(fromRoot, "https://woo.test/shop2", "https://woo.test/shop2/book2/"), "other");
+});
+
+test("an entry from before the store field is judged by the origin of its WooCommerce URL", () => {
+	const old = entry({ woo_id: 14, woo_permalink: "https://shop-a.test/product/book/" });
+	assert.equal(entryStore(old, "https://shop-a.test", "https://shop-a.test/product/book-renamed/"), "same");
+	assert.equal(entryStore(old, "https://shop-b.test", "https://shop-b.test/product/other/"), "other");
+	assert.equal(entryStore(entry({ woo_id: 14 }), "https://shop-b.test", "https://shop-b.test/product/other/"), "unknown");
 });

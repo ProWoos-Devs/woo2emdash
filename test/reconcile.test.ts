@@ -14,6 +14,15 @@ test("removedFromStore returns only this store's entries that the run did not se
 		entry("hand-made", { title: "Written in EmDash" }),
 		entry("no-url", { woo_id: 500 }),
 	];
-	const removed = removedFromStore(entries, new Set([11]), new Set(["https://shop.test"]));
+	const removed = removedFromStore(entries, new Set([11]), "https://shop.test", new Set(["https://shop.test"]));
 	assert.deepEqual(removed.map((e) => e.id), ["gone"]);
+});
+
+test("removedFromStore leaves the entries of another installation on the same domain alone", () => {
+	const entries = [
+		entry("mine", { woo_id: 20, woo_store: "https://shop.test", woo_permalink: "https://shop.test/product/a/" }),
+		entry("other-path", { woo_id: 21, woo_store: "https://shop.test/shop2", woo_permalink: "https://shop.test/shop2/product/b/" }),
+	];
+	const removed = removedFromStore(entries, new Set(), "https://shop.test", new Set(["https://shop.test"]));
+	assert.deepEqual(removed.map((e) => e.id), ["mine"]);
 });
