@@ -12,7 +12,7 @@ EmDash's built-in WordPress importer keeps titles and body text but drops every 
 
 - Node.js 22.16 or later
 - A WooCommerce REST API key with Read permission (WooCommerce, Settings, Advanced, REST API)
-- An EmDash site. On localhost nothing else is needed. For a remote site, an EmDash API token.
+- An EmDash site on EmDash 1.8 or later. On localhost nothing else is needed. For a remote site, an EmDash API token.
 
 ## Usage
 
