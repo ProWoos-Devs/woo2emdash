@@ -26,3 +26,10 @@ test("a variation attribute set to any clears its taxonomy", async () => {
 	const variation = { attributes: [{ id: 1, slug: "pa_color", option: "" }, { id: 2, slug: "pa_size", option: "L" }] } as unknown as WooVariation;
 	assert.deepEqual(await variationTerms(variation, terms), { pa_color: [], pa_size: ["l"] });
 });
+
+test("missingLinks names the relationship and the WooCommerce ids that have no entry", async () => {
+	const { missingLinks } = await import("../src/commands/import.ts");
+	const resolved = new Map([[11, "a"], [14, "b"]]);
+	assert.equal(missingLinks({ upsell_ids: [11], cross_sell_ids: [7], grouped_products: [11, 999, 14] }, resolved), "cross-sells 7; grouped products 999");
+	assert.equal(missingLinks({ upsell_ids: [11], cross_sell_ids: [], grouped_products: [14] }, resolved), "");
+});

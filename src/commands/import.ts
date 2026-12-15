@@ -20,6 +20,16 @@ interface Pending {
 
 const linkIds = (p: WooProduct) => [...new Set([...p.upsell_ids, ...p.cross_sell_ids, ...p.grouped_products])];
 
+/** Linked WooCommerce product ids with no EmDash entry, by relationship, as text for the report. Empty when all resolved. */
+export function missingLinks(p: Pick<WooProduct, "upsell_ids" | "cross_sell_ids" | "grouped_products">, resolved: Map<number, string>): string {
+	const parts: string[] = [];
+	for (const [label, ids] of [["upsells", p.upsell_ids], ["cross-sells", p.cross_sell_ids], ["grouped products", p.grouped_products]] as const) {
+		const missing = ids.filter((id) => !resolved.has(id));
+		if (missing.length > 0) parts.push(`${label} ${missing.join(", ")}`);
+	}
+	return parts.join("; ");
+}
+
 function productLinks(p: WooProduct, resolved: Map<number, string>) {
 	const resolve = (ids: number[]) => ids.map((id) => resolved.get(id)).filter((id): id is string => Boolean(id));
 	return { upsells: resolve(p.upsell_ids), cross_sells: resolve(p.cross_sell_ids), grouped_products: resolve(p.grouped_products) };
@@ -248,6 +258,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 
 	log.step("Cross references");
 	let linked = 0;
+	let incompleteLinks = 0;
 	const deferred = pending.filter((item) => item.linksDeferred);
 	const resolved = await writer.resolveReferences([...new Set(deferred.flatMap(({ product }) => linkIds(product)))]);
 	for (const { product, entryId, publish } of deferred) {
@@ -255,6 +266,11 @@ export async function runImport(cli: Cli): Promise<boolean> {
 		try {
 			await writer.patch(PRODUCTS, entryId, data, publish);
 			linked += 1;
+			const missing = missingLinks(product, resolved);
+			if (missing) {
+				incompleteLinks += 1;
+				log.warn(`product ${product.id} ${product.name}: linked products not in EmDash, left out: ${missing}`);
+			}
 		} catch (e) {
 			const msg = `references of ${product.name}: ${e instanceof Error ? e.message : String(e)}`;
 			errors.push(msg);
@@ -266,6 +282,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 	log.ok(
 		`${dryRun ? "Would write" : "Wrote"} ${pending.length} products (${writer.created} created, ${writer.updated} updated in total), ${variationsDone} variations, ${terms.created} new terms, ${linked} products with cross references written in a second pass${locale ? `, ${linkedTranslations} linked as translations` : ""}.`,
 	);
+	if (incompleteLinks > 0) log.warn(`${incompleteLinks} products link to products that are not in EmDash (not imported in this run, filtered out, or deleted in WooCommerce). Those links were left out, see the warnings above.`);
 	if (!dryRun) log.ok(`Existing entries: ${writer.republished} republished, ${writer.unchanged} unchanged, ${conflicts} left untouched because of unpublished edits.`);
 	if (media && !dryRun) log.ok(`Images: ${media.uploaded} uploaded, ${media.reused} already present, ${media.failed} failed, ${relinkedImages} inside descriptions repointed.${mediaIncomplete > 0 ? ` ${mediaIncomplete} entries are missing images until a re-run succeeds.` : ""}`);
 	if (emdash.retries > 0) log.warn(`${emdash.retries} requests had to be retried (EmDash answered 429/5xx). On Cloudflare's free Workers plan that is the 10 ms CPU limit; the paid plan allows 30 s.`);
