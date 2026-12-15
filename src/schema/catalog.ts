@@ -92,7 +92,7 @@ function commerceFields(): FieldDef[] {
 		{ slug: "tax_class", label: "Tax class", type: "string", source: "tax_class" },
 		{ slug: "virtual", label: "Virtual", type: "boolean", defaultValue: false, source: "virtual" },
 		{ slug: "downloadable", label: "Downloadable", type: "boolean", defaultValue: false, source: "downloadable" },
-		{ slug: "downloads", label: "Downloadable files", type: "json", source: "downloads, array of { id, name, file }" },
+		{ slug: "downloads", label: "Downloadable files", type: "json", source: "downloads, array of { id, name }; the file location is added only with --include-buyer-data" },
 		{ slug: "download_limit", label: "Download limit", type: "integer", source: "download_limit, -1 means unlimited" },
 		{ slug: "download_expiry", label: "Download expiry (days)", type: "integer", source: "download_expiry, -1 means never" },
 	];
@@ -129,7 +129,7 @@ export const productsCollection: CollectionDef = {
 		{ slug: "catalog_visibility", label: "Catalog visibility", type: "select", validation: { options: ["visible", "catalog", "search", "hidden"] }, defaultValue: "visible", source: "catalog_visibility" },
 		{ slug: "menu_order", label: "Sort order", type: "integer", defaultValue: 0, indexed: true, source: "menu_order" },
 		{ slug: "sold_individually", label: "Sold individually", type: "boolean", defaultValue: false, source: "sold_individually" },
-		{ slug: "purchase_note", label: "Purchase note", type: "text", source: "purchase_note" },
+		{ slug: "purchase_note", label: "Purchase note", type: "text", source: "purchase_note, only with --include-buyer-data" },
 		{ slug: "reviews_allowed", label: "Reviews allowed", type: "boolean", defaultValue: true, source: "reviews_allowed" },
 		{ slug: "average_rating", label: "Average rating", type: "number", source: "average_rating" },
 		{ slug: "rating_count", label: "Rating count", type: "integer", source: "rating_count" },

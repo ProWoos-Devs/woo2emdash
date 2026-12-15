@@ -59,11 +59,13 @@ async function downloadImage(src: string, origins: ReadonlySet<string>) {
 
 /**
  * Completed uploads are shared between entries. A failed image is logged and
- * skipped, so the entry still imports without it. In a dry run nothing is
+ * returns nothing, like a missing one; `hasFailed` tells the two apart so the
+ * caller can keep what the entry already has. In a dry run nothing is
  * downloaded or uploaded; only the origin check runs.
  */
 export class MediaImporter {
 	private readonly cache = new Map<string, MediaValue | null>();
+	private readonly failedSources = new Set<string>();
 	private readonly client: EmDashClient;
 	private readonly origins: ReadonlySet<string>;
 	private readonly dryRun: boolean;
@@ -75,6 +77,11 @@ export class MediaImporter {
 		this.client = client;
 		this.origins = origins;
 		this.dryRun = dryRun;
+	}
+
+	/** True when this image was attempted in this run and could not be transferred. */
+	hasFailed(img: { src?: string } | undefined | null): boolean {
+		return Boolean(img?.src) && this.failedSources.has(img!.src!);
 	}
 
 	fromUrl(src: string, alt: string): Promise<MediaValue | undefined> {
@@ -102,6 +109,7 @@ export class MediaImporter {
 				this.cache.set(img.src, value);
 			} catch (error) {
 				this.failed += 1;
+				this.failedSources.add(img.src);
 				log.warn(`image ${img.src}: ${error instanceof Error ? error.message : String(error)}`);
 				value = null;
 				if (!this.dryRun) this.cache.set(img.src, value);
@@ -110,4 +118,22 @@ export class MediaImporter {
 		if (!value) return undefined;
 		return img.alt ? { ...value, alt: img.alt } : value;
 	}
+}
+
+/**
+ * A failed transfer must not be written as "no image". On an entry that already
+ * exists, the fields whose images failed are taken out of the update so EmDash
+ * keeps what it has: the featured image, the whole gallery if any member
+ * failed, and the description if an image inside it failed. Returns the names
+ * of the fields held back.
+ */
+export function holdBackFailedMedia(data: Record<string, unknown>, failed: { featured_image?: boolean; gallery?: boolean; content?: boolean }): string[] {
+	const held: string[] = [];
+	for (const field of ["featured_image", "gallery", "content"] as const) {
+		if (failed[field] && field in data) {
+			delete data[field];
+			held.push(field);
+		}
+	}
+	return held;
 }

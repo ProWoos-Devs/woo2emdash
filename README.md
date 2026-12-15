@@ -35,6 +35,10 @@ Re-running `import` updates entries in place. For large stores, `--since 2026-09
 
 A re-run never publishes edits that someone saved in EmDash without publishing. Such an entry is left untouched and listed in the summary, and the command exits with an error. Publish or discard the edits in the EmDash admin and run again, or add `--publish-pending-drafts` to publish them together with the update.
 
+An image that cannot be downloaded never removes one that is already in EmDash. The entry keeps its current images, the summary lists it, and the command exits with an error so the run can be repeated.
+
+The location of downloadable files and the purchase note are buyer-only in WooCommerce, and published EmDash content is public, so they are not copied. Downloadable products keep the id and name of each file. Add `--include-buyer-data` if the EmDash side keeps them private.
+
 After the import, `redirects` writes a 301 map from every published product's old WooCommerce URL to its EmDash URL, in the EmDash seed `redirects` format. Pass `--pattern /shop/{slug}` if your product pages do not live under the collection's URL pattern, and `--out redirects.json` to write a file.
 
 ```sh
