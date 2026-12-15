@@ -89,7 +89,25 @@ function mapped<T, R>(value: T | undefined, convert: (value: T) => R | undefined
 	return value === undefined ? undefined : convert(value) ?? null;
 }
 
-function commerceData(p: WooProduct | WooVariation, units: StoreUnits): Data {
+/** Options that change what is copied. */
+export interface ConvertOptions {
+	/**
+	 * Copy what WooCommerce only shows to buyers: the location of downloadable
+	 * files and the purchase note. Off by default, because published EmDash
+	 * content is readable by anyone the storefront serves it to.
+	 */
+	buyerData?: boolean;
+}
+
+/** Downloadable files without their location: the id and display name only. */
+function publicDownloads(downloads: unknown[] | undefined): unknown[] | undefined {
+	return downloads?.map((d) => {
+		const file = (d && typeof d === "object" ? d : {}) as { id?: unknown; name?: unknown };
+		return { id: file.id ?? null, name: file.name ?? null };
+	});
+}
+
+function commerceData(p: WooProduct | WooVariation, units: StoreUnits, options: ConvertOptions): Data {
 	return {
 		sku: mapped(p.sku, str),
 		gtin: mapped(p.global_unique_id, str),
@@ -115,7 +133,7 @@ function commerceData(p: WooProduct | WooVariation, units: StoreUnits): Data {
 		tax_class: mapped(p.tax_class, str),
 		virtual: p.virtual,
 		downloadable: p.downloadable,
-		downloads: p.downloads,
+		downloads: options.buyerData ? p.downloads : publicDownloads(p.downloads),
 		download_limit: mapped(p.download_limit, int),
 		download_expiry: mapped(p.download_expiry, int),
 	};
@@ -127,6 +145,7 @@ export function productData(
 	attributeTaxonomy: (wooSlug: string) => string | null,
 	featured: MediaValue | undefined,
 	gallery: MediaValue[],
+	options: ConvertOptions = {},
 ): Data {
 	const attributes: AttributeJson[] = p.attributes.map((a) => ({
 		name: a.name,
@@ -140,7 +159,7 @@ export function productData(
 		title: p.name,
 		content: toPortableText(p.description),
 		product_type: ["simple", "variable", "grouped", "external"].includes(p.type) ? p.type : "simple",
-		...commerceData(p, units),
+		...commerceData(p, units, options),
 		featured: p.featured,
 		catalog_visibility: p.catalog_visibility,
 		menu_order: p.menu_order,
@@ -154,7 +173,8 @@ export function productData(
 		gallery: gallery.map((image) => ({ image })),
 		external_url: mapped(p.external_url, str),
 		button_text: mapped(p.button_text, str),
-		purchase_note: mapped(p.purchase_note, (html) => str(stripHtml(html))),
+		// Written as null without the option, so a note stored by an earlier version is cleared.
+		purchase_note: options.buyerData ? mapped(p.purchase_note, (html) => str(stripHtml(html))) : null,
 		average_rating: mapped(p.average_rating, num),
 		rating_count: mapped(p.rating_count, int),
 		attributes,
@@ -168,12 +188,13 @@ export function variationData(
 	units: StoreUnits,
 	attributeTaxonomy: (wooSlug: string) => string | null,
 	featured: MediaValue | undefined,
+	convert: ConvertOptions = {},
 ): Data {
 	const options = v.attributes.map((a) => a.option).filter(Boolean);
 	return {
 		title: str(v.name) ?? (options.length ? `${parentTitle} - ${options.join(", ")}` : `${parentTitle} #${v.id}`),
 		content: toPortableText(v.description),
-		...commerceData(v, units),
+		...commerceData(v, units, convert),
 		stock_managed_by_parent: v.manage_stock === "parent",
 		menu_order: v.menu_order,
 		woo_id: v.id,

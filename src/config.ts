@@ -28,6 +28,7 @@ export interface Cli {
 		mediaOrigins: string[];
 		skipVariations: boolean;
 		publishPendingDrafts: boolean;
+		includeBuyerData: boolean;
 	};
 	woo: () => WooConfig;
 	emdash: () => EmDashConfig;
@@ -51,6 +52,7 @@ const OPTIONS = {
 	"skip-media": { type: "boolean", default: false },
 	"skip-variations": { type: "boolean", default: false },
 	"publish-pending-drafts": { type: "boolean", default: false },
+	"include-buyer-data": { type: "boolean", default: false },
 	help: { type: "boolean", short: "h", default: false },
 } as const;
 
@@ -118,6 +120,7 @@ export function parseCli(argv: string[]): Cli {
 			}),
 			skipVariations: values["skip-variations"],
 			publishPendingDrafts: values["publish-pending-drafts"],
+			includeBuyerData: values["include-buyer-data"],
 		},
 		woo,
 		emdash,
@@ -151,6 +154,7 @@ Options
   --media-origin <origin>   Trust an additional image CDN origin (repeatable)
   --skip-media             Do not download or upload images
   --skip-variations        Import products only
+  --include-buyer-data     import: also copy download file locations and purchase notes (left out by default, published content is public)
   --publish-pending-drafts import: also update published entries that hold unpublished edits, and publish those edits with the update
   --json                   Machine-readable output
   -h, --help               This text

@@ -7,8 +7,9 @@ import type { MediaImporter } from "./media.ts";
  * (galleries, columns) generically, so it does not depend on the converter's
  * block catalogue.
  */
-export async function relinkImages(blocks: unknown[], media: MediaImporter): Promise<{ blocks: unknown[]; relinked: number }> {
+export async function relinkImages(blocks: unknown[], media: MediaImporter): Promise<{ blocks: unknown[]; relinked: number; failed: number }> {
 	let relinked = 0;
+	let failed = 0;
 	const seen = new Map<string, Promise<{ id: string; src?: string } | undefined>>();
 
 	const walk = async (node: unknown): Promise<unknown> => {
@@ -33,6 +34,8 @@ export async function relinkImages(blocks: unknown[], media: MediaImporter): Pro
 					asset._ref = item.id;
 					if (item.src) asset.url = item.src;
 					relinked += 1;
+				} else {
+					failed += 1;
 				}
 			}
 			obj.asset = asset;
@@ -44,7 +47,7 @@ export async function relinkImages(blocks: unknown[], media: MediaImporter): Pro
 	};
 
 	const out = (await walk(blocks)) as unknown[];
-	return { blocks: out, relinked };
+	return { blocks: out, relinked, failed };
 }
 
 

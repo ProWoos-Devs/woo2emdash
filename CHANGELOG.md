@@ -6,8 +6,12 @@
 
 - Requires EmDash 1.8 or later. EmDash 1.x stores reference fields as relations, and 0.2.0 fails there on `schema apply` and on every variation.
 - `import` leaves a published entry untouched, reports it and exits with an error when that entry holds edits saved in EmDash and not yet published. Earlier versions published those edits together with the WooCommerce data. Publish or discard the edits in the EmDash admin, or pass the new `--publish-pending-drafts` flag to publish them with the update. The flag is also how to finish an import that was interrupted between saving an entry and publishing it.
+- The location of downloadable files and the purchase note are no longer copied. `downloads` holds `{ id, name }` per file and `purchase_note` stays empty, because published EmDash content is public. The next `import` also removes both from entries written by earlier versions; their revision history in EmDash still holds the old values. Pass the new `--include-buyer-data` flag to copy them as before.
+- `import` exits with an error when an image could not be transferred. The entry itself is still written.
 
 ### Fixes
+
+- An image that fails to download no longer removes the image already in EmDash. On an existing entry the featured image, the whole gallery, or the description is left as it was when one of its images fails, and the entry is listed in the summary. Images are only removed when WooCommerce no longer lists them.
 
 - Re-runs now publish changed variations. EmDash keeps a save on a published entry as a draft, and variations were never published again after their first import, so their live price and stock stayed at the first imported values.
 
