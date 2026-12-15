@@ -74,7 +74,7 @@ Not routable, drafts and revisions only. One entry per WooCommerce variation.
 | Field | Type | Source in wc/v3 |
 |---|---|---|
 | title | string, required | name |
-| product | reference to products, required, indexed | parent_id |
+| product | reference to products, required | parent_id |
 | content | portableText | description |
 | stock_managed_by_parent | boolean, default false | true when manage_stock is "parent"; manage_stock itself is then stored as false |
 | sku, gtin, featured_image, regular_price, sale_price, price, currency, sale_from, sale_to | as in products | same fields, featured_image from image |

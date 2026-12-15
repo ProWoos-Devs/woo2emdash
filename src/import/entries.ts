@@ -63,6 +63,8 @@ export class EntryWriter {
 		publish: boolean;
 		createdAt?: string | undefined;
 		taxonomies?: Record<string, string[]> | undefined;
+		/** Reference fields, by field slug. EmDash stores these as relations and rejects them inside `data`. */
+		references?: Record<string, string[]> | undefined;
 		/** EmDash entry id (any locale) this entry is a translation of. Only used on create. */
 		translationOf?: string | undefined;
 	}): Promise<EntryItem> {
@@ -86,6 +88,7 @@ export class EntryWriter {
 				if (opts.publish) body.publishedAt = opts.createdAt;
 			}
 			if (opts.taxonomies) body.taxonomies = opts.taxonomies;
+			if (opts.references) body.references = opts.references;
 			let item: EntryItem;
 			try {
 				item = await this.client.createEntry(opts.collection, body);
@@ -111,6 +114,7 @@ export class EntryWriter {
 		if (this.locale) body.locale = this.locale;
 		if (existing.slug !== opts.slug && !existing.slug.startsWith(`${opts.slug}-`)) body.slug = opts.slug;
 		if (opts.taxonomies) body.taxonomies = opts.taxonomies;
+		if (opts.references) body.references = opts.references;
 		let item: EntryItem;
 		try {
 			item = await this.client.updateEntry(opts.collection, existing.id, body);

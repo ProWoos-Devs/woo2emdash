@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Requires EmDash 1.8 or later. EmDash 1.x stores reference fields as relations, and 0.2.0 fails there on `schema apply` and on every variation.
+
+### Changes
+
+- `schema apply` creates the `product_variations.product` reference with the target collection EmDash 1.x asks for, and no longer requests an index on it (reference fields have no column to index).
+- The parent product of a variation is written through the `references` key of the content API.
+- A clearer error when a new local EmDash site refuses the dev bypass because its setup wizard has not been completed.
+
 ## 0.2.0 (2026-11-27)
 
 ### Breaking

@@ -88,7 +88,7 @@ test("variation stock inheritance is stored explicitly", () => {
 		low_stock_amount: null, weight: "", dimensions: { length: "", width: "", height: "" }, shipping_class: "",
 		image: null, attributes: [], menu_order: 0, parent_id: 7,
 	};
-	const data = variationData(variation, "Fixture", "entry-7", { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" }, () => null, undefined);
+	const data = variationData(variation, "Fixture", { currency: "EUR", weightUnit: "kg", dimensionUnit: "cm" }, () => null, undefined);
 	assert.equal(data.manage_stock, false);
 	assert.equal(data.stock_managed_by_parent, true);
 });

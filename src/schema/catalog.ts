@@ -31,7 +31,6 @@ export interface FieldDef {
 	indexed?: boolean;
 	defaultValue?: unknown;
 	validation?: Record<string, unknown>;
-	options?: Record<string, unknown>;
 	/** Where the value comes from, for the docs and for reviewers. */
 	source: string;
 }
@@ -153,7 +152,7 @@ export const variationsCollection: CollectionDef = {
 	hasSeo: false,
 	fields: [
 		{ slug: "title", label: "Name", type: "string", required: true, source: "name, WooCommerce builds it from the parent name and the attribute values" },
-		{ slug: "product", label: "Parent product", type: "reference", required: true, indexed: true, options: { collection: PRODUCTS }, source: "parent_id, resolved to the EmDash product entry" },
+		{ slug: "product", label: "Parent product", type: "reference", required: true, validation: { targetCollection: PRODUCTS }, source: "parent_id, resolved to the EmDash product entry" },
 		{ slug: "content", label: "Description", type: "portableText", source: "description" },
 		{ slug: "stock_managed_by_parent", label: "Stock managed by parent", type: "boolean", defaultValue: false, source: "manage_stock equals parent" },
 		...commerceFields(),

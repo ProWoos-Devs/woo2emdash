@@ -165,7 +165,6 @@ export function productData(
 export function variationData(
 	v: WooVariation,
 	parentTitle: string,
-	parentEntryId: string,
 	units: StoreUnits,
 	attributeTaxonomy: (wooSlug: string) => string | null,
 	featured: MediaValue | undefined,
@@ -173,7 +172,6 @@ export function variationData(
 	const options = v.attributes.map((a) => a.option).filter(Boolean);
 	return {
 		title: str(v.name) ?? (options.length ? `${parentTitle} - ${options.join(", ")}` : `${parentTitle} #${v.id}`),
-		product: parentEntryId,
 		content: toPortableText(v.description),
 		...commerceData(v, units),
 		stock_managed_by_parent: v.manage_stock === "parent",

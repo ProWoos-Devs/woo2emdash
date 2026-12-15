@@ -29,6 +29,11 @@ export class EmDashClient {
 		if (match) this.cookie = match[1] ?? null;
 		if (res.body) await res.text().catch(() => undefined);
 		if (!this.cookie) {
+			if (res.status === 409) {
+				throw new Error(
+					`EmDash dev bypass refused (HTTP 409): the site has not been set up yet. Finish the setup wizard at ${this.origin}/_emdash/admin/setup, or on a local test site open ${this.base}/setup/dev-bypass?content=0 once to skip it.`,
+				);
+			}
 			throw new Error(
 				`EmDash dev bypass gave no session (HTTP ${res.status}). Pass --emdash-token for a non-local site.`,
 			);

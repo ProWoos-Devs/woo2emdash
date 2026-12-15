@@ -37,7 +37,6 @@ function fieldBody(f: FieldDef, sortOrder: number): Record<string, unknown> {
 	if (f.indexed !== undefined) body.indexed = f.indexed;
 	if (f.defaultValue !== undefined) body.defaultValue = f.defaultValue;
 	if (f.validation !== undefined) body.validation = f.validation;
-	if (f.options !== undefined) body.options = f.options;
 	return body;
 }
 

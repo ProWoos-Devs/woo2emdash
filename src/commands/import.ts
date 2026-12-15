@@ -163,7 +163,7 @@ export async function runImport(cli: Cli): Promise<boolean> {
 				try {
 					const existing = await writer.find(VARIATIONS, v.id);
 					const featured = media ? await media.image(v.image ?? undefined) : existing?.data.featured_image as MediaValue | undefined;
-					const data = variationData(v, product.name, entryId, units, terms.attributeTaxonomy, featured);
+					const data = variationData(v, product.name, units, terms.attributeTaxonomy, featured);
 					if (Array.isArray(data.content) && data.content.length > 0 && media) {
 						const r = await relinkImages(data.content, media);
 						data.content = r.blocks;
@@ -174,7 +174,8 @@ export async function runImport(cli: Cli): Promise<boolean> {
 						wooId: v.id,
 						slug: `${entrySlug(product.slug, product.id)}-${v.id}`,
 						data,
-					publish: publish && v.status === "publish",
+						references: { product: [entryId] },
+						publish: publish && v.status === "publish",
 						createdAt: gmtDate(v.date_created_gmt),
 						taxonomies: await variationTerms(v, terms),
 					});
